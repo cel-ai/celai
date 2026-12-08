@@ -1,5 +1,34 @@
 # Changelog
 
+## [0.7.9](https://github.com/cel-ai/celai/compare/v0.7.8...v0.7.9) (2026-11-18)
+
+
+### Bug Fixes
+
+* **macaw:** gate reasoning_effort and stop doubling history keys ([#119](https://github.com/cel-ai/celai/issues/119)) ([3ad245d](https://github.com/cel-ai/celai/commit/3ad245d887fec372105abb4a1f6ff70fc08ce6c3))
+
+## [0.7.8](https://github.com/cel-ai/celai/compare/v0.7.7...v0.7.8) (2026-11-13)
+
+
+### Bug Fixes
+
+* **macaw:** set reasoning_effort to none when tools are present ([#116](https://github.com/cel-ai/celai/issues/116)) ([7963278](https://github.com/cel-ai/celai/commit/7963278b7c2e2f518e40868b63ae569289f9f949))
+* read the embedding cache through diskcache-community's SafeDisk ([#114](https://github.com/cel-ai/celai/issues/114)) ([bf56c9b](https://github.com/cel-ai/celai/commit/bf56c9b8641866b6bb80488b8f63ef7fd7c99054))
+
+## [0.7.7](https://github.com/cel-ai/celai/compare/v0.7.6...v0.7.7) (2026-09-21)
+
+
+### Bug Fixes
+
+* close high-severity auth, callback, and event-loop bugs ([706c290](https://github.com/cel-ai/celai/commit/706c2908e69ddccc74ec066ebc3f6f3c5406144d))
+
+## [0.7.6](https://github.com/cel-ai/celai/compare/v0.7.5...v0.7.6) (2026-09-02)
+
+
+### Bug Fixes
+
+* Add support for EventResponse across the assistant pipeline so functions can return events that optionally disable further AI responses. BaseAssistant now returns EventResponse where appropriate. Macaw NLP imports EventResponse, checks for it during tool calls, sets a cancel_ai flag when disable_ai_response is requested, logs the action, and skips the subsequent LLM invocation. MessageGateway now avoids yielding or dispatching empty streamed content by only handling non-blank content. These changes prevent unwanted LLM replies after event handlers and stop empty partial messages from being sent. ([147125e](https://github.com/cel-ai/celai/commit/147125ec6dc2370d3ff3797399c03c24a5902dfd))
+
 ## [0.7.5](https://github.com/cel-ai/celai/compare/v0.7.4...v0.7.5) (2026-08-18)
 
 
