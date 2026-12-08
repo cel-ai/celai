@@ -37,7 +37,8 @@ class OutgoingTextMessage(OutgoingMessage):
             lead=data["lead"],
             metadata=data.get("metadata"),
             attachments=[FileAttachment.from_dict(attachment) for attachment in data.get("attachments", [])],
-            is_partial=data.get("is_partial", True)
+            is_partial=data.get("is_partial", True),
+            reply_to=data.get("reply_to")
         )
         
     @staticmethod

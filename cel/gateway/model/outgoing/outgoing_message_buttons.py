@@ -10,6 +10,9 @@ class OutgoingButtonsMessage(OutgoingMessage):
                  lead: ConversationLead, 
                  content: str = None,
                  options: list[str] = None,
+                 header: str = None,
+                 header_image_url: str = None,
+                 footer: str = None,
                  **kwargs
                 ):
         super().__init__(OutgoingMessageType.BUTTONS, 
@@ -17,11 +20,18 @@ class OutgoingButtonsMessage(OutgoingMessage):
         
         self.content = content
         self.options = options
+        self.header = header
+        self.header_image_url = header_image_url
+        self.footer = footer
 
         assert isinstance(self.content, str), "body must be a string"
         assert isinstance(self.options, list), "options must be a list"
         for option in self.options:
             assert isinstance(option, str), "each option must be a string"
+        assert header is None or isinstance(header, str), "header must be a string"
+        assert header_image_url is None or isinstance(header_image_url, str),\
+            "header_image_url must be a string"
+        assert footer is None or isinstance(footer, str), "footer must be a string"
             
     def __str__(self):
         """Returns the content of the message plus the options"""
@@ -46,10 +56,14 @@ class OutgoingButtonsMessage(OutgoingMessage):
         return OutgoingButtonsMessage(
             content=data["content"],
             options=data["options"],
+            header=data.get("header"),
+            header_image_url=data.get("header_image_url"),
+            footer=data.get("footer"),
             lead=data["lead"],
             metadata=data.get("metadata"),
             attachments=[FileAttachment.from_dict(attachment) for attachment in data.get("attachments", [])],
-            is_partial=data.get("is_partial", True)
+            is_partial=data.get("is_partial", True),
+            reply_to=data.get("reply_to")
         )
         
         
