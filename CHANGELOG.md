@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.8.0](https://github.com/cel-ai/celai/compare/v0.7.9...v0.8.0) (2026-12-08)
+
+
+### Features
+
+* **whatsapp:** descripción en filas de lista, header, footer y respuesta citada ([#122](https://github.com/cel-ai/celai/issues/122)) ([1ebca09](https://github.com/cel-ai/celai/commit/1ebca096823ad1bde604629e890a204b177d5285))
+
+
+### Bug Fixes
+
+* Add support for EventResponse across the assistant pipeline so functions can return events that optionally disable further AI responses. BaseAssistant now returns EventResponse where appropriate. Macaw NLP imports EventResponse, checks for it during tool calls, sets a cancel_ai flag when disable_ai_response is requested, logs the action, and skips the subsequent LLM invocation. MessageGateway now avoids yielding or dispatching empty streamed content by only handling non-blank content. These changes prevent unwanted LLM replies after event handlers and stop empty partial messages from being sent. ([1ebca09](https://github.com/cel-ai/celai/commit/1ebca096823ad1bde604629e890a204b177d5285))
+
 ## [0.7.9](https://github.com/cel-ai/celai/compare/v0.7.8...v0.7.9) (2026-11-18)
 
 
