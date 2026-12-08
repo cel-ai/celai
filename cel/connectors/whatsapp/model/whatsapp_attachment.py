@@ -124,10 +124,11 @@ class WhatsappAttachment(FileAttachment):
             log.info("Loading contact from message")
             return await cls.load_contact_from_message(data)
             
+        if 'location' in msg:
+            log.info("Loading location from message")
+            return cls.load_location_from_message(data)
         # if 'voice' in msg:
         #     return await cls.load_audio_from_message(message, token)
-        # if 'location' in msg:
-        #     return await cls.load_location_from_message(message)
         
     @classmethod
     async def load_image_from_message(cls, data: dict, token: str, phone_number_id: str):
@@ -160,6 +161,20 @@ class WhatsappAttachment(FileAttachment):
             height=None
         )        
     
+
+    @classmethod
+    def load_location_from_message(cls, data: dict):
+        msg = data.get("entry")[0].get("changes")[0].get("value").get("messages")[0]
+        location = msg.get('location') or {}
+        description = ", ".join(
+            str(part) for part in (location.get('name'), location.get('address')) if part
+        ) or None
+        return LocationAttachment(
+            latitude=location.get('latitude'),
+            longitude=location.get('longitude'),
+            description=description,
+            metadata=location
+        )
 
     @classmethod
     async def load_contact_from_message(cls, data: dict):

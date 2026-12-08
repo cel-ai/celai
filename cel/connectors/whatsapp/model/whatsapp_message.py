@@ -5,6 +5,13 @@ from cel.gateway.model.conversation_lead import ConversationLead
 from cel.gateway.model.message import Message
 
 
+def location_text(location: dict) -> str:
+    """Readable text for a shared location. name and address only come when the user picked a place."""
+    text = f"Location: {location.get('latitude')}, {location.get('longitude')}"
+    place = ", ".join(str(part) for part in (location.get("name"), location.get("address")) if part)
+    return f"{text} ({place})" if place else text
+
+
 class WhatsappMessage(Message):
     
     def __init__(self, 
@@ -68,9 +75,16 @@ class WhatsappMessage(Message):
             interactive = msg0.get("interactive", {})
             if interactive.get("type") == 'button_reply':
                 text = interactive.get("button_reply", {}).get("title")
-            # {'type': 'list_reply', 'list_reply': {'id': '2', 'title': '2'}}
+            # {'type': 'list_reply', 'list_reply': {'id': '2', 'title': '...', 'description': '...'}}
             if interactive.get("type") == 'list_reply':
-                text = interactive.get("list_reply", {}).get("title")
+                list_reply = interactive.get("list_reply", {})
+                text = list_reply.get("title")
+                # row ids are positions, so the description is what tells
+                # apart two rows whose titles were shortened
+                if text and list_reply.get("description"):
+                    text = f"{text} — {list_reply['description']}"
+        if type == 'location':
+            text = location_text(msg0.get("location") or {})
         
         date = int(msg0.get("timestamp"))
         id = msg0.get("id")

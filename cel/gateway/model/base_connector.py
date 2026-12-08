@@ -77,3 +77,7 @@ class BaseConnector(metaclass=ConnectorsRegistry):
                             metadata: dict = {}, 
                             is_partial: bool = True):
         raise NotImplementedError
+
+    async def send_reaction(self, lead, message_id: str, emoji: str):
+        """Reacts with an emoji to a received message. No-op where the platform has no reactions."""
+        return None

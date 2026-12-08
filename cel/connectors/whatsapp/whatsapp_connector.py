@@ -34,6 +34,38 @@ async def nothing(*args):
     pass
 
 
+# Cloud API limits (list title/body verified against Meta on 2026-12-07)
+LIST_ROW_TITLE_LIMIT = 24
+LIST_ROW_DESCRIPTION_LIMIT = 72
+LIST_MAX_ROWS = 10
+SECTION_TITLE_LIMIT = 24
+REPLY_BUTTON_TITLE_LIMIT = 20
+HEADER_TEXT_LIMIT = 60
+FOOTER_TEXT_LIMIT = 60
+
+
+def _context_fields(reply_to: str | None) -> dict:
+    return {"context": {"message_id": reply_to}} if reply_to else {}
+
+
+def _text_header(header: str | None) -> dict | None:
+    return {"type": "text", "text": header[:HEADER_TEXT_LIMIT]} if header else None
+
+
+def _media_header(header: str | None, header_image_url: str | None) -> dict | None:
+    if header_image_url:
+        return {"type": "image", "image": {"link": header_image_url}}
+    return _text_header(header)
+
+
+def _footer(footer: str | None) -> dict | None:
+    return {"text": footer[:FOOTER_TEXT_LIMIT]} if footer else None
+
+
+def _drop_none(data: dict) -> dict:
+    return {key: value for key, value in data.items() if value is not None}
+
+
 class WhatsappConnector(BaseConnector):
     def __init__(self, 
                  token: str = None,
@@ -214,7 +246,8 @@ class WhatsappConnector(BaseConnector):
                                 lead: WhatsappLead, 
                                 text: str, 
                                 metadata: dict = {}, 
-                                is_partial: bool = True):
+                                is_partial: bool = True,
+                                reply_to: str = None):
         """ Send a text message to the lead. The simplest way to send a message to the lead.
         
         Args:
@@ -222,6 +255,7 @@ class WhatsappConnector(BaseConnector):
             - text[str]: The text to send
             - metadata[dict]: Metadata to send with the message
             - is_partial[bool]: If the message is partial or not
+            - reply_to[str]: wamid of the message to quote
         """
         
         assert isinstance(lead, WhatsappLead), "lead must be instance of WhatsappLead"
@@ -236,6 +270,7 @@ class WhatsappConnector(BaseConnector):
                 "body": text
             },
             **lead.destination_fields(),
+            **_context_fields(reply_to),
         }
         
         headers = build_headers(self.token)
@@ -257,58 +292,58 @@ class WhatsappConnector(BaseConnector):
                                   button_text: str = None,
                                   list_title: str = None,
                                   metadata: dict = {}, 
-                                  is_partial: bool = True):
+                                  is_partial: bool = True,
+                                  reply_to: str = None):
         """ Send a select message to the lead. This will send a message with a list of options
         to the lead. The lead will be able to select one of the options.
         
         Args:
             - lead[WhatsappLead]: The lead to send the message
             - text[str]: The text to send with the options
-            - options[list[str]]: A list of options to send to the lead
+            - options[list[str | dict]]: Titles, or dicts with `title` and optional `description`
+            - header[str]: Text header (lists only accept text headers)
+            - footer[str]: Footer text
             - metadata[dict]: Metadata to send with the message
             - is_partial[bool]: If the message is partial or not
+            - reply_to[str]: wamid of the message to quote
         """        
         assert isinstance(lead, WhatsappLead), "lead must be instance of WhatsappLead"
         assert options is not None, "Options not provided"
         assert len(options) > 0, "Options must be a list of strings"
         
-        # trim options to 20 characters
-        options = [opt[:20] for opt in options]
+        rows = [opt if isinstance(opt, dict) else {"title": opt} for opt in options]
         
-        if len(options) > 10:
-            log.critical(f"The maximum number of options is 10. Got: {options}")
-            # trim options to 10
-            options = options[:10]
+        if len(rows) > LIST_MAX_ROWS:
+            log.critical(f"The maximum number of options is {LIST_MAX_ROWS}. Got: {options}")
+            rows = rows[:LIST_MAX_ROWS]
         
-        items = [ListItem(title=opt) for opt in options]
+        # Row ids are the position, not the title: titles get shortened and
+        # two shortened titles could collide.
+        items = [
+            ListItem(
+                id=str(index + 1),
+                title=row["title"][:LIST_ROW_TITLE_LIMIT],
+                description=(row.get("description") or "")[:LIST_ROW_DESCRIPTION_LIMIT] or None,
+            )
+            for index, row in enumerate(rows)
+        ]
         
-        # "rows": [
-        #     {
-        #       "id": "<ROW_ID>",
-        #       "title": "<ROW_TITLE_TEXT>",
-        #       "description": "<ROW_DESCRIPTION_TEXT>"
-        #     }
-        #     /* Additional rows would go here*/
-        #   ]
+        section = {"rows": [json.loads(str(item)) for item in items]}
+        if list_title:
+            section["title"] = list_title[:SECTION_TITLE_LIMIT]
         
         response = await self._send_select(
-            destination=lead.destination_fields(),
-            list={
+            destination={**lead.destination_fields(), **_context_fields(reply_to)},
+            list=_drop_none({
                 "type": "list",
-                "header": {"type": "text", "text": header} if header else None,
+                "header": _text_header(header),
                 "body": {"text": text} if text else None,
-                "footer": {"text": footer} if footer else None,
+                "footer": _footer(footer),
                 "action": {
-                    "sections": [
-                        {
-                            "title": list_title[:24] if list_title else None,
-                            "rows": [json.loads(str(item)) for item in items]
-                        }
-                    ],
+                    "sections": [section],
                     "button": button_text                    
                 },
-
-            }
+            })
         )
         log.debug(f"Select message response: {response}")
     
@@ -320,7 +355,9 @@ class WhatsappConnector(BaseConnector):
                                   header: str = None,
                                   footer: str = None,
                                   metadata: dict = {}, 
-                                  is_partial: bool = True):
+                                  is_partial: bool = True,
+                                  header_image_url: str = None,
+                                  reply_to: str = None):
         """ Send a message with buttons. This will send a message with a limited number of options
         to the lead. The lead will be able to select one of the options.
         For WhatsApp, the maximum number of buttons is 3. And the message is a interactive message with
@@ -330,15 +367,18 @@ class WhatsappConnector(BaseConnector):
             - lead[WhatsappLead]: The lead to send the message
             - text[str]: The text to send with the options
             - options[list[str]]: A list of options to send to the lead
+            - header[str]: Text header, ignored when header_image_url is set
+            - footer[str]: Footer text
             - metadata[dict]: Metadata to send with the message
             - is_partial[bool]: If the message is partial or not
+            - header_image_url[str]: Public image URL for the header
+            - reply_to[str]: wamid of the message to quote
         """        
         assert isinstance(lead, WhatsappLead), "lead must be instance of WhatsappLead"
         assert options is not None, "Options not provided"
         assert len(options) > 0, "Options must be a list of strings"
         
-        # trim options to 20 characters
-        options = [opt[:20] for opt in options]
+        options = [opt[:REPLY_BUTTON_TITLE_LIMIT] for opt in options]
         
         if len(options) > 3:
             log.critical(f"The maximum number of options is 3. Got: {options}")
@@ -348,20 +388,29 @@ class WhatsappConnector(BaseConnector):
         buttons = [ReplyButton(title=opt) for opt in options]
         
         response = await self._send_reply_button(
-            destination=lead.destination_fields(),
-            button={
+            destination={**lead.destination_fields(), **_context_fields(reply_to)},
+            button=_drop_none({
                 "type": "button",
-                "header": {"type": "text", "text": header} if header else None,
+                "header": _media_header(header, header_image_url),
                 "body": {"text": text} if text else None,
-                "footer": {"text": footer} if footer else None,
+                "footer": _footer(footer),
                 "action": {
                     "buttons": [json.loads(str(button)) for button in buttons]
                 }
-            }
+            })
         )
         log.debug(f"Select message response: {response}")    
     
-    async def send_link_message(self, lead: WhatsappLead, text: str, links: list, metadata: dict = {}, is_partial: bool = True):
+    async def send_link_message(self, 
+                                lead: WhatsappLead, 
+                                text: str, 
+                                links: list, 
+                                metadata: dict = {}, 
+                                is_partial: bool = True,
+                                header: str = None,
+                                header_image_url: str = None,
+                                footer: str = None,
+                                reply_to: str = None):
         """ Send a link message to the lead. When you need to send a link to some platforms
         like WhatsApp, the platform will automatically generate a preview of the link and embed a link
         to the text in a normal message.
@@ -376,6 +425,10 @@ class WhatsappConnector(BaseConnector):
             Each dictionary must have a `text` and `url` key.
             - metadata[dict]: Metadata to send with the message
             - is_partial[bool]: If the message is partial or not
+            - header[str]: Text header, ignored when header_image_url is set
+            - header_image_url[str]: Public image URL for the header
+            - footer[str]: Footer text
+            - reply_to[str]: wamid of the message to quote
     
         Example:
             
@@ -399,7 +452,10 @@ class WhatsappConnector(BaseConnector):
             link_label=links[0].get("text"),
             link=links[0].get("url"),
             body=text,
-            destination=lead.destination_fields(),
+            destination={**lead.destination_fields(), **_context_fields(reply_to)},
+            footer=footer,
+            header=header,
+            image_url=header_image_url,
         )
          
     async def send_typing_action(self, lead):
@@ -421,13 +477,18 @@ class WhatsappConnector(BaseConnector):
             "lead must be an instance of TelegramLead"
         lead = message.lead
         
+        reply_to = getattr(message, "reply_to", None)
+
         if message.type == OutgoingMessageType.TEXT:
             assert isinstance(message, OutgoingTextMessage),\
             "message must be an instance of OutgoingMessage"
+            # Only pass reply_to when set: subclasses may override
+            # send_text_message with the older signature.
             await self.send_text_message(lead, 
                                          message.content, 
                                          metadata=message.metadata, 
-                                         is_partial=message.is_partial)
+                                         is_partial=message.is_partial,
+                                         **({"reply_to": reply_to} if reply_to else {}))
             
         if message.type == OutgoingMessageType.SELECT:
             assert isinstance(message, OutgoingSelectMessage),\
@@ -435,11 +496,14 @@ class WhatsappConnector(BaseConnector):
             
             await self.send_select_message(lead, 
                                            message.content, 
-                                           options=message.options, 
+                                           options=message.rows, 
+                                           header=message.header,
+                                           footer=message.footer,
                                            metadata=message.metadata, 
                                            button_text=message.button,
                                            list_title=message.list_title,
-                                           is_partial=message.is_partial)
+                                           is_partial=message.is_partial,
+                                           reply_to=reply_to)
             
         if message.type == OutgoingMessageType.BUTTONS:
             assert isinstance(message, OutgoingButtonsMessage),\
@@ -448,8 +512,12 @@ class WhatsappConnector(BaseConnector):
             await self.send_buttons_message(lead, 
                                            message.content, 
                                            options=message.options, 
+                                           header=message.header,
+                                           footer=message.footer,
                                            metadata=message.metadata, 
-                                           is_partial=message.is_partial)            
+                                           is_partial=message.is_partial,
+                                           header_image_url=message.header_image_url,
+                                           reply_to=reply_to)            
         
         if message.type == OutgoingMessageType.LINK:
             assert isinstance(message, OutgoingLinkMessage),\
@@ -459,7 +527,42 @@ class WhatsappConnector(BaseConnector):
                                          message.content, 
                                          links=message.links, 
                                          metadata=message.metadata, 
-                                         is_partial=message.is_partial)
+                                         is_partial=message.is_partial,
+                                         header=message.header,
+                                         header_image_url=message.header_image_url,
+                                         footer=message.footer,
+                                         reply_to=reply_to)
+
+    async def send_reaction(self, lead: WhatsappLead, message_id: str, emoji: str):
+        """Reacts with an emoji to a message the lead sent.
+
+        WhatsApp only accepts reactions to messages received from the user,
+        up to 30 days old. Delivery failures arrive later as a webhook with
+        error 131009.
+
+        Args:
+            - lead[WhatsappLead]: The lead who sent the message
+            - message_id[str]: wamid of the message to react to
+            - emoji[str]: The emoji
+        """
+        assert isinstance(lead, WhatsappLead), "lead must be instance of WhatsappLead"
+        assert isinstance(message_id, str) and message_id, "message_id must be a non-empty string"
+        assert isinstance(emoji, str), "emoji must be a string"
+
+        dest_label = lead.phone or lead.user_id
+        data = {
+            "messaging_product": "whatsapp",
+            "recipient_type": "individual",
+            "type": "reaction",
+            "reaction": {"message_id": message_id, "emoji": emoji},
+            **lead.destination_fields(),
+        }
+        async with aiohttp.ClientSession(connector=aiohttp.TCPConnector(ssl=self.ssl)) as session:
+            async with session.post(f"{self.url}", headers=build_headers(self.token), json=data) as r:
+                if r.status == 200:
+                    log.debug(f"Reaction {emoji!r} sent to {dest_label}")
+                else:
+                    log.error(await r.json())
 
 
     async def _send_link(self, 
@@ -468,21 +571,17 @@ class WhatsappConnector(BaseConnector):
                          link: str,
                          destination: dict,
                          footer: str | None = None,
-                         image_url: str = None) -> None:
+                         image_url: str = None,
+                         header: str | None = None) -> None:
         await self._send_cta_url(
             destination=destination,
-            cta_url={
+            cta_url=_drop_none({
                 "type": "cta_url",
-                "header": {
-                    "type": "image",
-                    "image": {"link": image_url}
-                } if image_url else None,
+                "header": _media_header(header, image_url),
                 "body": {
                     "text": body
                 },
-                "footer": {
-                    "text": footer
-                },
+                "footer": _footer(footer),
                 "action": {
                     "name": "cta_url",
                     "parameters": {
@@ -490,7 +589,7 @@ class WhatsappConnector(BaseConnector):
                         "url": link
                     }
                 }                
-            }
+            })
         )
 
     def _create_button(self, button: Dict[Any, Any]) -> Dict[Any, Any]:
