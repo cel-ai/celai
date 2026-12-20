@@ -144,7 +144,8 @@ class WhatsappConnector(BaseConnector):
                  ssl_context: ssl_lib.SSLContext | None = None,
                  ca_bundle_path: str | None = None,
                  deduplicator: MessageDeduplicator | None = None,
-                 dispatcher: TaskDispatcher | None = None):
+                 dispatcher: TaskDispatcher | None = None,
+                 base_url: str | None = None):
         """
         Initialize the Async WhatsApp Cloud API Connector with the Meta Access Token and the Phone Number Id
 
@@ -168,6 +169,9 @@ class WhatsappConnector(BaseConnector):
               When set, used instead of FastAPI BackgroundTasks. Use RedisStreamDispatcher
               for durable, pod-restart-safe task processing. When None, BackgroundTasks
               is used (default, backward compatible).
+            - base_url[str]: Graph API base URL including the version, e.g.
+              "https://graph.facebook.com/v25.0". Defaults to Meta's Graph API.
+              Point it at a local fake (see cel.testing) to run offline.
         """
 
         # Verify the token and phone number id
@@ -178,7 +182,7 @@ class WhatsappConnector(BaseConnector):
         self.token = token
         self.phone_number_id = phone_number_id
         self.allowed_numbers = allowed_numbers
-        self.base_url = BASE_URL
+        self.base_url = (base_url or BASE_URL).rstrip("/")
         self.url = f"{self.base_url}/{phone_number_id}/messages"
         self.verify_token = verify_token or shortuuid.uuid()
         self.endpoint_prefix = endpoint_prefix or "/whatsapp"
@@ -219,14 +223,16 @@ class WhatsappConnector(BaseConnector):
         # ---------------------------------------------------------------
         @router.get("/")
         async def verify_endpoint(r: Request):
-            if r.query_params.get("hub.verify_token") == self.verify_token:
+            token = r.query_params.get("hub.verify_token")
+            if token is not None and hmac.compare_digest(token.encode("utf-8"),
+                                                         self.verify_token.encode("utf-8")):
                 log.info("Verified webhook")
                 challenge = r.query_params.get("hub.challenge")
                 await self.verification_handler(challenge)
                 return int(challenge)
             log.error("Webhook Verification failed")
             await self.verification_handler(False)
-            return {"success": False}
+            return JSONResponse(status_code=403, content={"success": False})
 
         def get_display_phone_number(data: dict) -> str:
             """Safely retrieve the display phone number from the incoming data."""
@@ -905,10 +911,19 @@ class WhatsappConnector(BaseConnector):
         mime_type, _ = mimetypes.guess_type(filename)
         log.debug(f"Mime type: {mime_type}")
 
+        pywa_options = {}
+        if self.base_url != BASE_URL:
+            import httpx
+            pywa_options["session"] = httpx.Client()
+
         wa = WhatsApp(
             phone_id=self.phone_number_id,
-            token=self.token
+            token=self.token,
+            **pywa_options
         )
+        if "session" in pywa_options:
+            # pywa always points its session at graph.facebook.com
+            pywa_options["session"].base_url = self.base_url
 
         # Send the document
         wa.send_document(

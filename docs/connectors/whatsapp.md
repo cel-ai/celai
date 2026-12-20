@@ -17,10 +17,11 @@ To initialize the `Whatsapp Connector`, you need to provide the Meta Access Toke
 - `ssl` (bool, optional): Verify TLS certificates on Cloud API calls. Defaults to `False`.
 - `ssl_context` (ssl.SSLContext, optional): SSL context for Cloud API calls. Takes precedence over `ssl`.
 - `ca_bundle_path` (str, optional): CA bundle file used to verify Cloud API certificates, for networks with their own CA. Takes precedence over `ssl`. Cannot be combined with `ssl_context`.
+- `base_url` (str, optional): Graph API base URL including the version. Defaults to `https://graph.facebook.com/v25.0`. Outbound sends, read receipts, media lookups and document uploads all use it, so pointing it at a local fake runs the connector fully offline (see [Offline testing](#offline-testing)).
 
 ## Security
 
-Set `app_secret` so the connector checks the `X-Hub-Signature-256` header Meta sends with every webhook. A missing or malformed header gets a 401 and a signature that doesn't match gets a 403; neither request is processed.
+Set `app_secret` so the connector checks the `X-Hub-Signature-256` header Meta sends with every webhook. A missing or malformed header gets a 401 and a signature that doesn't match gets a 403; neither request is processed. The `GET` verification handshake answers 403 when `hub.verify_token` doesn't match.
 
 Turn on TLS verification with `ssl=True`, or with `ca_bundle_path` / `ssl_context` if your network uses its own certificates.
 
@@ -121,6 +122,30 @@ lead.destination_fields()
 ```
 
 Do not assume `contacts[].wa_id` is always present.
+
+## Offline testing
+
+`cel.testing` drives the real connector without Meta:
+
+- `MetaEnvelopeBuilder` builds webhook payloads (text, button/list replies, image, audio/voice, document, location, contacts, reaction, and `sent`/`delivered`/`read`/`failed` statuses). Pass the same `wamid` twice to reproduce a Meta retry.
+- `WebhookDriver` signs the raw body with `X-Hub-Signature-256` and POSTs it to an in-process app or to live replica URLs (round-robin or by name). It also sends unsigned, malformed or wrongly signed webhooks, the `GET` verification handshake, and duplicate deliveries (sequential or concurrent, on one replica or spread across several).
+- `FakeGraphAPI` serves the Graph API on `127.0.0.1`: it records every outbound payload, serves media fixtures, accepts uploads, and can answer with injected 4xx/429/5xx errors or latency.
+
+```python
+from cel.testing import FakeGraphAPI, WebhookDriver
+
+with FakeGraphAPI() as graph:
+    wsp = WhatsappConnector(token="test-token", phone_number_id="100000000000002",
+                            app_secret="test-secret", base_url=graph.base_url)
+    gateway = MessageGateway(assistant=my_assistant)
+    gateway.register_connector(wsp)
+
+    async with WebhookDriver(gateway.app, app_secret="test-secret") as driver:
+        await driver.send_text("hola")
+
+    assert graph.read_receipts[0].payload["message_id"]
+    assert graph.texts() == ["..."]
+```
 
 ## Notes
 
