@@ -1,5 +1,29 @@
 # Changelog
 
+## [0.9.0](https://github.com/cel-ai/celai/compare/v0.8.0...v0.9.0) (2026-12-20)
+
+
+### Features
+
+* **gateway:** add pluggable distributed Redis session lock (SCL-01) ([#131](https://github.com/cel-ai/celai/issues/131)) ([63e9474](https://github.com/cel-ai/celai/commit/63e9474c61fb0a9d5713e98e36e30b3d739de8c8))
+* **scaling:** deprecate MessageGateway singleton and make callbacks, chatwoot, and telegram stateless (SCL-03) ([#134](https://github.com/cel-ai/celai/issues/134)) ([7d61a84](https://github.com/cel-ai/celai/commit/7d61a84db47138d246a7a847929d9e29cf1d7bbb))
+* **testing:** add agent.md and Meta-disconnected WhatsApp test double in cel/testing ([#132](https://github.com/cel-ai/celai/issues/132)) ([e0afce9](https://github.com/cel-ai/celai/commit/e0afce99d90db58db0df9cf55d876236984a4ca6))
+* **vapi:** add security and deprecation warnings to VAPIConnector ([#129](https://github.com/cel-ai/celai/issues/129)) ([61199a5](https://github.com/cel-ai/celai/commit/61199a54063e70b30066168e57e2976ed9075343))
+* **whatsapp:** add Redis wamid deduplication and pluggable durable queue dispatcher (SCL-02) ([#133](https://github.com/cel-ai/celai/issues/133)) ([26c7016](https://github.com/cel-ai/celai/commit/26c7016b1514abb3da275d47af1cae01fe5e0d0e))
+* **whatsapp:** add soft-mode HMAC signature and TLS verification options ([#124](https://github.com/cel-ai/celai/issues/124)) ([393a2ee](https://github.com/cel-ai/celai/commit/393a2ee685d0b21923113bbf3059f311d854d5cd))
+
+
+### Bug Fixes
+
+* **gateway:** harden admin routes auth and connector pause ([#126](https://github.com/cel-ai/celai/issues/126)) ([1c815b6](https://github.com/cel-ai/celai/commit/1c815b694ec2dc63f0e36e46b1c50d0a4651fd6c))
+* **gateway:** restrict ConversationLead.deserialize to explicit subclass allowlist ([#125](https://github.com/cel-ai/celai/issues/125)) ([44a8539](https://github.com/cel-ai/celai/commit/44a85390eb83717774c2adb15bff10506f0b57d2))
+* **stores:** add 30-day default Redis TTL, atomic LTRIM, and SCAN/UNLINK ([#130](https://github.com/cel-ai/celai/issues/130)) ([b286d5a](https://github.com/cel-ai/celai/commit/b286d5a0168f8e70f45ce53e183343962382fd56))
+
+
+### Performance Improvements
+
+* **async:** replace blocking HTTP/LLM calls and pool WhatsApp ClientSession (PERF-01) ([#135](https://github.com/cel-ai/celai/issues/135)) ([c2ae1eb](https://github.com/cel-ai/celai/commit/c2ae1eb4da6e88c0ea5138d94a9fa5cd8e8cc56c))
+
 ## [0.8.0](https://github.com/cel-ai/celai/compare/v0.7.9...v0.8.0) (2026-12-08)
 
 
