@@ -24,6 +24,16 @@ class Context:
     
     def state_manager(self, commit_on_error: bool = False):
         return AsyncStateManager(self.lead, self.state, commit_on_error)
+
+    def _resolve_gateway(self):
+        from cel.gateway.message_gateway import MessageGateway
+
+        for connector in (getattr(self.lead, "connector", None), self.connector):
+            gateway = getattr(connector, "gateway", None)
+            if isinstance(gateway, MessageGateway):
+                return gateway
+        # Connectors that never got a gateway fall back to the deprecated singleton.
+        return MessageGateway.instance()
     
     async def send_text_message(self, text: str, append_to_history: bool = True, is_private: bool = False):
         """ Send a direct message text to the user conversation. 
@@ -48,11 +58,10 @@ class Context:
         
         
         try:
-            from cel.gateway.message_gateway import MessageGateway
             from cel.gateway.message_gateway import StreamMode
             
             # 2- Send the message using MessageGateway in order to include middlewares in the loop
-            mg = MessageGateway.instance()
+            mg = self._resolve_gateway()
             res = await mg.process_outgoing_msg_middlewares(
                     message=outgoing_message, 
                     is_partial=False, 
