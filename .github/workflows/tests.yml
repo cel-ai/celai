@@ -1,10 +1,10 @@
 name: Test
 
 on:
-  # execute the workflow on push events from any branch
+  # execute the workflow on push events to main only (PRs cover feature branches)
   push:
     branches:
-      - "*"
+      - "main"
       
   pull_request:
     branches:
