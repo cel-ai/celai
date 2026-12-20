@@ -1,5 +1,6 @@
 import asyncio
 import hmac
+import inspect
 import warnings
 from typing import Callable
 from langsmith import tracing_context
@@ -333,10 +334,17 @@ class MessageGateway(metaclass=_MessageGatewayMeta):
             self.on_startup(self.get_context())
                 
     
-    def __shutdown(self):
+    async def __shutdown(self):
         log.debug("Shutting down message gateway")
+        context = self.get_context()
         for connector in self.connectors:
-            connector.shutdown(self.get_context())
+            shutdown_method = connector.shutdown
+            if inspect.iscoroutinefunction(shutdown_method):
+                await shutdown_method(context)
+            else:
+                result = shutdown_method(context)
+                if inspect.isawaitable(result):
+                    await result
 
     def security_warnings(self) -> list[dict]:
         """Security warnings reported by the registered connectors."""

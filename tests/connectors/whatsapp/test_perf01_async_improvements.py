@@ -151,8 +151,10 @@ class TestMediaUtilsAsync:
             assert url == "https://example.com/media"
 
     @pytest.mark.asyncio
-    async def test_query_media_url_returns_none_on_error(self):
-        """Verify query_media_url returns None on non-200 response."""
+    async def test_query_media_url_raises_on_error(self):
+        """Verify query_media_url raises WhatsAppMediaError on non-200 response."""
+        from cel.connectors.whatsapp.exceptions import WhatsAppMediaError
+
         mock_response = AsyncMock()
         mock_response.status = 404
         mock_response.json = AsyncMock(return_value={"error": "Not found"})
@@ -162,11 +164,13 @@ class TestMediaUtilsAsync:
         mock_session = MagicMock(spec=aiohttp.ClientSession)
         mock_session.get = MagicMock(return_value=mock_response)
 
-        url = await query_media_url(
-            "media123", "token123", base_url="http://test.local", session=mock_session
-        )
+        with pytest.raises(WhatsAppMediaError) as exc_info:
+            await query_media_url(
+                "media123", "token123", base_url="http://test.local", session=mock_session
+            )
 
-        assert url is None
+        assert exc_info.value.status_code == 404
+        assert exc_info.value.media_id == "media123"
 
     @pytest.mark.asyncio
     async def test_download_media_uses_provided_session(self):
@@ -239,8 +243,8 @@ class TestMediaUtilsAsync:
 
     def test_default_timeout_is_configured(self):
         """Verify default timeout values are reasonable."""
-        assert DEFAULT_TIMEOUT.total == 30
-        assert DEFAULT_TIMEOUT.connect == 10
+        assert DEFAULT_TIMEOUT.total == 10
+        assert DEFAULT_TIMEOUT.connect == 5
 
 
 # ==============================================================================

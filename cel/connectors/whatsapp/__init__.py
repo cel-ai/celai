@@ -3,6 +3,7 @@ from .model.whatsapp_attachment import WhatsappAttachment
 from .model.whatsapp_lead import WhatsappLead
 from .model.whatsapp_message import WhatsappMessage
 from .whatsapp_connector import WhatsappConnector
+from .exceptions import WhatsAppMediaError
 from .deduplication import (
     MessageDeduplicator,
     NoOpDeduplicator,
