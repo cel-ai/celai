@@ -40,10 +40,20 @@ class BaseConnector(metaclass=ConnectorsRegistry):
         raise NotImplementedError
 
     def pause(self):
-        raise NotImplementedError
+        """Hook called when the MessageGateway is paused. No-op by default.
+
+        Pause is centralized in MessageGateway: it drops incoming messages in
+        process_message(), so connectors must not filter messages themselves.
+        Override only to react to the pause (e.g. to release resources).
+        """
+        return None
 
     def resume(self):
-        raise NotImplementedError
+        """Hook called when the MessageGateway is resumed. No-op by default.
+
+        Pause is centralized in MessageGateway; see pause().
+        """
+        return None
 
     def set_gateway(self, gateway):
         raise NotImplementedError

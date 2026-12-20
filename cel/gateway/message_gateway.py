@@ -121,6 +121,7 @@ class MessageGateway:
         self.host = host
         self.port = port
         self.connectors : list[BaseConnector] = []
+        self.paused: bool = False
         self.secured_paths = ["/gateway", "/middlewares"]
         self.on_startup = on_startup
         
@@ -219,17 +220,31 @@ class MessageGateway:
                 
         @router.post("/pause")
         async def post_pause():
-            for connector in self.connectors:
-                connector.pause()
+            self.pause()
             return {"message": "paused"}
         
         @router.post("/resume")
         async def post_resume():
-            for connector in self.connectors:
-                connector.resume()
+            self.resume()
             return {"message": "resumed"}
         
         return router
+
+    def pause(self):
+        """Stop processing incoming messages. While paused, process_message() drops
+        every message before any middleware, command, event or assistant runs.
+        Connectors are notified through their pause() hook but do not filter messages."""
+        self.paused = True
+        log.warning("Message gateway paused: incoming messages will be ignored")
+        for connector in self.connectors:
+            connector.pause()
+
+    def resume(self):
+        """Resume processing incoming messages after pause()."""
+        self.paused = False
+        log.warning("Message gateway resumed: incoming messages will be processed")
+        for connector in self.connectors:
+            connector.resume()
         
     def __startup(self):
         log.debug("Starting message gateway")
@@ -374,8 +389,16 @@ class MessageGateway:
                 # HERE: process the chunk
                 # THEN send the chunk to the user
             ```
+
+            While the gateway is paused (see pause()), the message is dropped before
+            any middleware, command, event or assistant call, and nothing is yielded.
         """
-        
+        if self.paused:
+            lead = getattr(message, "lead", None)
+            session = lead.get_session_id() if lead is not None else None
+            log.warning(f"Message gateway is paused, ignoring message from session: {session}")
+            return
+
         try:
             assert message is not None, "Message is None"
             assert isinstance(message, Message), "Message is not of type Message"
