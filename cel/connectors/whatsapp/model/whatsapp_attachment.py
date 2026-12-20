@@ -112,14 +112,15 @@ class WhatsappAttachment(FileAttachment):
     
     
     @classmethod
-    async def load_from_message(cls, data: dict, token: str, phone_number_id: str):
+    async def load_from_message(cls, data: dict, token: str, phone_number_id: str,
+                                base_url: str | None = None):
         assert isinstance(data, dict), "data must be a dictionary"
         msg = data.get("entry")[0].get("changes")[0].get("value").get("messages")[0]
 
         # check if the message has a photo
         if 'image' in msg:
             log.info("Loading image from message")
-            return await cls.load_image_from_message(data, token, phone_number_id)
+            return await cls.load_image_from_message(data, token, phone_number_id, base_url=base_url)
         if 'contacts' in msg:
             log.info("Loading contact from message")
             return await cls.load_contact_from_message(data)
@@ -131,7 +132,8 @@ class WhatsappAttachment(FileAttachment):
         #     return await cls.load_audio_from_message(message, token)
         
     @classmethod
-    async def load_image_from_message(cls, data: dict, token: str, phone_number_id: str):
+    async def load_image_from_message(cls, data: dict, token: str, phone_number_id: str,
+                                      base_url: str | None = None):
         
         msg = data.get("entry")[0].get("changes")[0].get("value").get("messages")[0]
         image = msg.get('image')
@@ -140,7 +142,7 @@ class WhatsappAttachment(FileAttachment):
         mime_type = image.get('mime_type', 'image/jpeg')
         file_id = image.get('id')
         sha256 = image.get('sha256')
-        file_url = query_media_url(file_id, token)
+        file_url = query_media_url(file_id, token, base_url=base_url)
         metadata = {
             'sha256': sha256,
             'file_id': file_id,

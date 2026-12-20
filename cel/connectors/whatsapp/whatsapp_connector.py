@@ -132,7 +132,8 @@ class WhatsappConnector(BaseConnector):
                  ssl: bool = False,
                  app_secret: str | None = None,
                  ssl_context: ssl_lib.SSLContext | None = None,
-                 ca_bundle_path: str | None = None):
+                 ca_bundle_path: str | None = None,
+                 base_url: str | None = None):
         """
         Initialize the Async WhatsApp Cloud API Connector with the Meta Access Token and the Phone Number Id
 
@@ -149,6 +150,9 @@ class WhatsappConnector(BaseConnector):
             - ssl_context[ssl.SSLContext]: SSL context for Cloud API calls.
             - ca_bundle_path[str]: CA bundle file used to verify Cloud API certificates.
               Mutually exclusive with ssl_context.
+            - base_url[str]: Graph API base URL including the version, e.g.
+              "https://graph.facebook.com/v25.0". Defaults to Meta's Graph API.
+              Point it at a local fake (see cel.testing) to run offline.
         """
 
         # Verify the token and phone number id
@@ -159,7 +163,7 @@ class WhatsappConnector(BaseConnector):
         self.token = token
         self.phone_number_id = phone_number_id
         self.allowed_numbers = allowed_numbers
-        self.base_url = BASE_URL
+        self.base_url = (base_url or BASE_URL).rstrip("/")
         self.url = f"{self.base_url}/{phone_number_id}/messages"
         self.verify_token = verify_token or shortuuid.uuid()
         self.endpoint_prefix = endpoint_prefix or "/whatsapp"
@@ -842,10 +846,19 @@ class WhatsappConnector(BaseConnector):
         mime_type, _ = mimetypes.guess_type(filename)
         log.debug(f"Mime type: {mime_type}")
 
+        pywa_options = {}
+        if self.base_url != BASE_URL:
+            import httpx
+            pywa_options["session"] = httpx.Client()
+
         wa = WhatsApp(
             phone_id=self.phone_number_id,
-            token=self.token
+            token=self.token,
+            **pywa_options
         )
+        if "session" in pywa_options:
+            # pywa always points its session at graph.facebook.com
+            pywa_options["session"].base_url = self.base_url
 
         # Send the document
         wa.send_document(

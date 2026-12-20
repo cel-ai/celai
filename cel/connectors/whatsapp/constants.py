@@ -1,1 +1,3 @@
-BASE_URL = "https://graph.facebook.com/v25.0"
+GRAPH_API_HOST = "https://graph.facebook.com"
+GRAPH_API_VERSION = "v25.0"
+BASE_URL = f"{GRAPH_API_HOST}/{GRAPH_API_VERSION}"
