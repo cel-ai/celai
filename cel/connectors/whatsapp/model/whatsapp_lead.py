@@ -1,5 +1,5 @@
 from cel.connectors.whatsapp.phone_utils import filter_phone_number, is_bsuid
-from cel.gateway.model.conversation_lead import ConversationLead
+from cel.gateway.model.conversation_lead import ConversationLead, register_lead_class
 from cel.gateway.model.conversation_peer import ConversationPeer
 
 
@@ -9,6 +9,7 @@ def _first(items: list) -> dict:
     return {}
 
 
+@register_lead_class
 class WhatsappLead(ConversationLead):
 
     def __init__(self, phone: str = None, user_id: str = None, **kwargs):
