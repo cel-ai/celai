@@ -198,14 +198,16 @@ class WhatsappConnector(BaseConnector):
         # ---------------------------------------------------------------
         @router.get("/")
         async def verify_endpoint(r: Request):
-            if r.query_params.get("hub.verify_token") == self.verify_token:
+            token = r.query_params.get("hub.verify_token")
+            if token is not None and hmac.compare_digest(token.encode("utf-8"),
+                                                         self.verify_token.encode("utf-8")):
                 log.info("Verified webhook")
                 challenge = r.query_params.get("hub.challenge")
                 await self.verification_handler(challenge)
                 return int(challenge)
             log.error("Webhook Verification failed")
             await self.verification_handler(False)
-            return {"success": False}
+            return JSONResponse(status_code=403, content={"success": False})
 
         def get_display_phone_number(data: dict) -> str:
             """Safely retrieve the display phone number from the incoming data."""
