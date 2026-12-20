@@ -1,12 +1,12 @@
 import os
+import hmac
 import json
 import asyncio
 import shortuuid
 from loguru import logger as log
-from typing import Any, Callable, Dict
+from typing import Any, Dict
 from aiogram import Bot, Dispatcher
-from fastapi import APIRouter, BackgroundTasks
-from loguru import logger as log
+from fastapi import APIRouter, HTTPException
 
 from aiogram.types.input_file import BufferedInputFile
 from aiogram.types import Message as AiogramMessage
@@ -18,6 +18,7 @@ from cel.gateway.model.message import Message
 from cel.connectors.telegram.model.telegram_message import TelegramMessage
 from cel.connectors.telegram.model.telegram_lead import TelegramLead
 from cel.gateway.model.message_gateway_context import MessageGatewayContext
+from cel.gateway.session_lock import InMemorySessionLockProvider
 from cel.voice.base_voice_provider import BaseVoiceProvider
 from cel.gateway.model.outgoing import OutgoingMessage,\
                                             OutgoingMessageType,\
@@ -34,23 +35,41 @@ def hash_token(token: str) -> str:
 
 
 class TelegramConnector(BaseConnector):
-       
+    """Telegram connector (webhook or polling).
+
+    Messages of the same chat are serialized by the MessageGateway session lock
+    (``MessageGateway(session_lock=...)``); use ``RedisSessionLockProvider`` when
+    running several workers or pods. If the gateway has no session lock, the
+    connector serializes each chat inside this process with an
+    ``InMemorySessionLockProvider``.
+
+    Args:
+        security_token: Secret in the webhook path (``/telegram/webhook/<token>``).
+            Random per process by default; every pod must share the same value,
+            because the last pod to start registers its own webhook URL.
+    """
+
     def __init__(self, 
                  token: str = None, 
                  stream_mode: StreamMode = StreamMode.SENTENCE,
                  voice_provider: BaseVoiceProvider = None,
                  report_errors_to_telegram: bool = False,
-                 run_mode: str = RunMode.get_default()):
+                 run_mode: str = RunMode.get_default(),
+                 security_token: str = None):
         
         log.debug("Creating telegram connector")
         self.token = token or os.getenv("TELEGRAM_TOKEN")     
         self.router = APIRouter(prefix="/telegram")
         self.bot = Bot(token)
-        # generate shortuuid for security token
-        self.security_token = shortuuid.uuid()
+        self.security_token = security_token or shortuuid.uuid()
         self.__create_routes(self.router)
         self.stream_mode = stream_mode
-        self.user_queues = {}
+        self.gateway = None
+        # Only used when the gateway has no session lock.
+        self._fallback_session_lock = InMemorySessionLockProvider(acquire_timeout_s=None,
+                                                                  key_prefix="telegram:")
+        # Strong references to in-flight message tasks, so they are not garbage collected.
+        self._tasks: set[asyncio.Task] = set()
         self.voice_provider = voice_provider
         self.run_mode = RunMode.get_mode(run_mode)  
         
@@ -62,58 +81,51 @@ class TelegramConnector(BaseConnector):
         
     def __create_routes(self, router: APIRouter):        
         @router.post("/webhook/{security_token}")
-        async def telegram_webhook(security_token, payload: Dict[Any, Any], background_tasks: BackgroundTasks):
+        async def telegram_webhook(security_token: str, payload: Dict[Any, Any]):
             
-            if security_token != self.security_token:
-                raise Exception("Invalid security token")
+            if not hmac.compare_digest(security_token.encode("utf-8"), self.security_token.encode("utf-8")):
+                raise HTTPException(status_code=401, detail="Unauthorized")
             # process message in background in order to quickly return 200 OK to telegram 
             # long running tasks should be processed in background
             # telegram timeout policy will retry sending the message if it does 
             # not receive 200 OK in ~30 seconds
             # return anything different than 200 OK will make telegram retry 
             # sending the message up to 3 times.
-            # background_tasks.add_task(self.__process_message, payload)
             try:
-                await self.__enqueue_message(payload)
+                self.dispatch_update(payload)
             except Exception as e:
                 log.error(f"Error processing message: {e}")
                 return {"status": "error", "message": str(e)}
             return {"status": "ok"}
 
-    async def __process_user_queue(self, chat_id: str):
-        queue = self.user_queues[chat_id]
-        
-        while True:
-            message = await queue.get()
-            try:
-                # Procesa el mensaje (reemplaza esta función por tu lógica)
-                await self.__process_message(message)
-            except Exception as e:
-                log.debug(f"Error processing message for user {chat_id}: {e}")
-            finally:
-                queue.task_done()
+    def dispatch_update(self, payload: dict) -> asyncio.Task:
+        """Validate a Telegram update and process it in a background task.
 
-            # Si deseas limpiar las colas y tareas cuando estén vacías:
-            if queue.empty():
-                # Opcionalmente, puedes agregar un retraso aquí si esperas más mensajes pronto
-                del self.user_queues[chat_id]
-                log.debug(f"User {chat_id} queue has been cleared")
-                break  # Sal del bucle y termina la tarea
-
-
-    async def __enqueue_message(self, payload: dict | AiogramMessage):
-        # if its edited_message, return error
+        Per-chat ordering is enforced by the gateway session lock (or, without
+        one, by the connector's in-process fallback lock), not by a local queue.
+        """
         if "edited_message" in payload:
             log.error("Edited messages are not supported")
             raise Exception("Edited messages are not supported")
-        
-        chat_id =  str(payload["message"]["from"]["id"])
-        log.debug(f"Enqueuing message for chat_id: {chat_id}")
-        if chat_id not in self.user_queues:
-            # Crea una nueva cola y tarea para el nuevo usuario
-            self.user_queues[chat_id] = asyncio.Queue()
-            asyncio.create_task(self.__process_user_queue(chat_id))
-        await self.user_queues[chat_id].put(payload)
+        if "message" not in payload:
+            raise Exception("Unsupported Telegram update: no message")
+
+        task = asyncio.create_task(self._handle_update(payload))
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+        return task
+
+    async def _handle_update(self, payload: dict):
+        gateway_lock = getattr(self.gateway, "session_lock", None)
+        if gateway_lock is not None:
+            # The gateway serializes the session, across pods with a Redis lock. Taking
+            # the fallback lock as well would only serialize this process.
+            await self.__process_message(payload)
+            return
+
+        chat_id = str(payload["message"]["chat"]["id"])
+        async with self._fallback_session_lock.lock(chat_id):
+            await self.__process_message(payload)
 
 
     async def __process_message(self, msg: dict | AiogramMessage):
@@ -347,6 +359,11 @@ class TelegramConnector(BaseConnector):
             f"webhook_url must be HTTPS, got: {context.webhook_url}.\
             Be sure that your url is public and has a valid SSL certificate."
         
+        if getattr(self.gateway, "session_lock", None) is None:
+            log.warning("Telegram connector: MessageGateway has no session_lock, messages of a chat are "
+                        "serialized only inside this process. Use RedisSessionLockProvider with several "
+                        "workers or pods.")
+
         webhook_url = f"{context.webhook_url}/telegram/webhook/{self.security_token}"
         log.debug(f"Starting telegram connector with webhook url: {webhook_url}")
         if self.run_mode == RunMode.WEBHOOK:
@@ -362,7 +379,7 @@ class TelegramConnector(BaseConnector):
             async def message_handler(message: AiogramMessage) -> None:
                 try:
                     message_dict=json.loads(message.model_dump_json(exclude_none=True, by_alias=True))
-                    await self.__enqueue_message({"message": message_dict})
+                    self.dispatch_update({"message": message_dict})
                 except Exception as e:
                     log.error(f"Error processing message: {e}")
                     if self.report_errors_to_telegram:

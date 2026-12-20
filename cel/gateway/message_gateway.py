@@ -1,5 +1,6 @@
 import asyncio
 import hmac
+import warnings
 from typing import Callable
 from langsmith import tracing_context
 from loguru import logger as log
@@ -27,6 +28,34 @@ from cel.message_enhancers.default_message_enhancer import DefaultMessageEnhance
 
 DEFAULT_CHARS_SLEEP_TIME_RATIO = 25
 
+SINGLETON_REMOVAL_VERSION = "0.9.0"
+
+
+def _warn_singleton_deprecated(what: str, stacklevel: int = 3):
+    warnings.warn(
+        f"{what} is deprecated and scheduled for removal in {SINGLETON_REMOVAL_VERSION}. "
+        "The MessageGateway singleton is process-global state: it breaks with several gateways "
+        "in one process and hides dependencies that must be explicit to scale horizontally. "
+        "Keep a reference to the gateway you created instead (connectors expose it as "
+        "connector.gateway).",
+        DeprecationWarning,
+        stacklevel=stacklevel,
+    )
+
+
+class _MessageGatewayMeta(type):
+    """Warns on class-level reads and writes of the deprecated ``MessageGateway._instance``."""
+
+    @property
+    def _instance(cls):
+        _warn_singleton_deprecated("MessageGateway._instance")
+        return MessageGateway._singleton
+
+    @_instance.setter
+    def _instance(cls, value):
+        _warn_singleton_deprecated("MessageGateway._instance")
+        MessageGateway._singleton = value
+
 class StreamMode:
     """
     StreamMode is a class that defines different modes for streaming messages.
@@ -49,8 +78,8 @@ class StreamMode:
     FULL = "full"
 
 
-class MessageGateway:
-    """ A message gateway for handling messages from different sources. This class is a singleton.
+class MessageGateway(metaclass=_MessageGatewayMeta):
+    """ A message gateway for handling messages from different sources.
     MessageGateway is a FastAPI application that can be run as a standalone server. It can be used to
     handle messages from different sources and send them to an assistant for processing.
     
@@ -107,18 +136,34 @@ class MessageGateway:
         
         - include_partner_id (bool, optional): Scope the default lock key by the lead's partner_id
         (attribute or metadata["partner_id"]) when present. Defaults to False.
-        
+
+    Deprecated: the singleton accessors ``MessageGateway.instance()`` and
+    ``MessageGateway._instance`` still return the last gateway created, but emit a
+    ``DeprecationWarning`` and will be removed in 0.9.0. Keep a reference to the
+    gateway instead; connectors expose it as ``connector.gateway``.
     """
-    
-    #singleton
-    _instance = None
-    
+
+    # Last gateway created, kept only for the deprecated singleton accessors.
+    _singleton = None
+
     @staticmethod
     def instance():
-        if MessageGateway._instance is None:
+        """Deprecated, scheduled for removal in 0.9.0: returns the last gateway created."""
+        _warn_singleton_deprecated("MessageGateway.instance()")
+        if MessageGateway._singleton is None:
             raise Exception("MessageGateway not initialized")
-        return MessageGateway._instance
-    
+        return MessageGateway._singleton
+
+    @property
+    def _instance(self):
+        _warn_singleton_deprecated("MessageGateway._instance")
+        return MessageGateway._singleton
+
+    @_instance.setter
+    def _instance(self, value):
+        _warn_singleton_deprecated("MessageGateway._instance")
+        MessageGateway._singleton = value
+
     def __init__(self, 
                  assistant: BaseAssistant = None,
                  host: str = '127.0.0.1', 
@@ -136,7 +181,7 @@ class MessageGateway:
                  session_lock_key_fn: Callable[[ConversationLead], str] = None,
                  include_partner_id: bool = False
                 ):
-        self.__class__._instance = self
+        MessageGateway._singleton = self
         self.callbacks_manager = HttpCallbackProvider()
         self.webhook_url = webhook_url or f"http://{host}:{port}"
         self.host = host
@@ -608,8 +653,6 @@ class MessageGateway:
                                 text: str, 
                                 source_message: Message = None, 
                                 is_partial=True):
-        
-        _self = MessageGateway.instance()
         assert isinstance(lead, ConversationLead), "lead must be an instance of ConversationLead"
         assert isinstance(text, str), "text must be a string"
         assert source_message is None or isinstance(source_message, Message), "source_message must be an instance of Message"
