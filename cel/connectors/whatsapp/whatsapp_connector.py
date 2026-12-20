@@ -47,7 +47,6 @@ DEFAULT_SESSION_TIMEOUT = aiohttp.ClientTimeout(total=30, connect=10)
 
 
 
-
 async def nothing(*args):
     pass
 
@@ -148,7 +147,8 @@ class WhatsappConnector(BaseConnector):
                  ca_bundle_path: str | None = None,
                  deduplicator: MessageDeduplicator | None = None,
                  dispatcher: TaskDispatcher | None = None,
-                 base_url: str | None = None):
+                 base_url: str | None = None,
+                 media_timeout: aiohttp.ClientTimeout | None = None):
         """
         Initialize the Async WhatsApp Cloud API Connector with the Meta Access Token and the Phone Number Id
 
@@ -175,6 +175,8 @@ class WhatsappConnector(BaseConnector):
             - base_url[str]: Graph API base URL including the version, e.g.
               "https://graph.facebook.com/v25.0". Defaults to Meta's Graph API.
               Point it at a local fake (see cel.testing) to run offline.
+            - media_timeout[aiohttp.ClientTimeout]: Timeout for media lookup and download.
+              Defaults to 30s total / 10s connect. Pass a shorter timeout for tests.
         """
 
         # Verify the token and phone number id
@@ -195,8 +197,11 @@ class WhatsappConnector(BaseConnector):
         self.ssl = _resolve_ssl(ssl, ssl_context, ca_bundle_path)
         self.deduplicator = deduplicator or NoOpDeduplicator()
         self.dispatcher = dispatcher
+        self.media_timeout = media_timeout or DEFAULT_SESSION_TIMEOUT
         self._session: Optional[aiohttp.ClientSession] = None
         self._session_lock = asyncio.Lock()
+        self._inflight_tasks: set[asyncio.Task] = set()
+        self._inflight_lock = asyncio.Lock()
         log.debug("Whatsapp Connector initialized")
 
     async def _get_session(self) -> aiohttp.ClientSession:
@@ -234,15 +239,15 @@ class WhatsappConnector(BaseConnector):
             warnings.append({"code": "tls_unverified",
                              "message": UNVERIFIED_TLS_WARNING})
         return warnings
-        
-        
-        
+
+
+
     def __build_routes(self, endpoint_prefix: str):
         assert endpoint_prefix is not None, "Endpoint prefix not provided"
-        
+
         def shutdown():
             log.warning("Shutting down whatsapp connector")
-        
+
         def startup():
             log.debug(f"Starting up whatsapp connector")
 
@@ -317,10 +322,22 @@ class WhatsappConnector(BaseConnector):
                 return {"success": True}
         # ---------------------------------------------------------------
         return router
-    
-    async def __process_message(self, data: dict):      
+
+    async def _track_task(self, coro) -> None:
+        """Run a coroutine and track it in _inflight_tasks for clean shutdown."""
+        task = asyncio.current_task()
+        async with self._inflight_lock:
+            self._inflight_tasks.add(task)
+        try:
+            await coro
+        finally:
+            async with self._inflight_lock:
+                self._inflight_tasks.discard(task)
+
+    async def __process_message(self, data: dict):
         changed_field = self.changed_field(data)
         log.debug(f"Changed field: {changed_field}")
+        wamid = extract_wamid(data)
         if changed_field == "messages":
             if self.is_reaction(data):
                 log.debug("Reaction received")
@@ -328,14 +345,23 @@ class WhatsappConnector(BaseConnector):
             new_message = self.is_message(data)
             log.debug(f"New message: {new_message}")
             if new_message:
-                msg = await WhatsappMessage.load_from_message(data=data, 
-                                                        token=self.token, 
-                                                        phone_number_id=self.phone_number_id, 
-                                                        connector=self)
-                await self.__mark_as_read(msg.id)
-                if self.gateway:
-                    async for m in self.gateway.process_message(msg, mode=self.stream_mode):
-                        pass
+                try:
+                    session = await self._get_session()
+                    msg = await WhatsappMessage.load_from_message(
+                        data=data,
+                        token=self.token,
+                        phone_number_id=self.phone_number_id,
+                        connector=self,
+                        session=session,
+                        timeout=self.media_timeout
+                    )
+                    await self.__mark_as_read(msg.id)
+                    if self.gateway:
+                        async for m in self.gateway.process_message(msg, mode=self.stream_mode):
+                            pass
+                except Exception as e:
+                    log.error(f"Error processing message wamid={wamid}: {e}")
+                    raise
 
     def on_verification(self, handler: callable):
         """
@@ -348,13 +374,13 @@ class WhatsappConnector(BaseConnector):
 
     def name(self) -> str:
         """ This method returns the name of the connector. This is used to identify the connector
-        In order to allow multiple connectors of the same type to be used in the same application 
-        this method must return a unique name for the connector. 
+        In order to allow multiple connectors of the same type to be used in the same application
+        this method must return a unique name for the connector.
         A good practice is to return the name and a hash of the token.
         """
         h = hash_token(self.phone_number_id)
         return f"whatsapp:{h}"
-    
+
     def set_gateway(self, gateway):
         from cel.gateway.message_gateway import MessageGateway
         assert isinstance(gateway, MessageGateway), \
@@ -381,6 +407,23 @@ class WhatsappConnector(BaseConnector):
         if self.deduplicator is not None and hasattr(self.deduplicator, 'close'):
             await self.deduplicator.close()
 
+    async def _cancel_inflight_tasks(self) -> None:
+        """Cancel all in-flight message processing tasks and wait for them to finish."""
+        async with self._inflight_lock:
+            tasks_to_cancel = list(self._inflight_tasks)
+            self._inflight_tasks.clear()
+
+        if not tasks_to_cancel:
+            return
+
+        log.info(f"Cancelling {len(tasks_to_cancel)} in-flight tasks")
+        for task in tasks_to_cancel:
+            task.cancel()
+
+        results = await asyncio.gather(*tasks_to_cancel, return_exceptions=True)
+        cancelled_count = sum(1 for r in results if isinstance(r, asyncio.CancelledError))
+        log.info(f"Cancelled {cancelled_count} tasks; {len(results) - cancelled_count} completed normally")
+
     async def _create_session(self) -> None:
         """Create the pooled HTTP session proactively in startup."""
         async with self._session_lock:
@@ -404,21 +447,24 @@ class WhatsappConnector(BaseConnector):
             asyncio.run(self._create_session())
             asyncio.run(self._start_dispatcher())
 
-    def shutdown(self, context: MessageGatewayContext):
-        try:
-            loop = asyncio.get_running_loop()
-            loop.create_task(self._stop_dispatcher())
-            loop.create_task(self._close_deduplicator())
-            loop.create_task(self._close_session())
-        except RuntimeError:
-            asyncio.run(self._stop_dispatcher())
-            asyncio.run(self._close_deduplicator())
-            asyncio.run(self._close_session())
+    async def shutdown(self, context: MessageGatewayContext):
+        """Shut down the connector, cleaning up all resources.
+
+        This method awaits the dispatcher stop, cancels in-flight tasks so
+        session locks are released immediately, closes the deduplicator, and
+        closes the pooled HTTP session.
+        """
+        log.info("WhatsappConnector: shutting down")
+        await self._stop_dispatcher()
+        await self._cancel_inflight_tasks()
+        await self._close_deduplicator()
+        await self._close_session()
+        log.info("WhatsappConnector: shutdown complete")
 
     async def __mark_as_read(self, message_id: str) -> dict:
         """Mark a message as read"""
         assert message_id is not None, "Message ID not provided"
-        
+
         payload = {
           "messaging_product": "whatsapp",
           "status": "read",
@@ -435,17 +481,17 @@ class WhatsappConnector(BaseConnector):
                 return await response.json()
             else:
                 log.error(await response.json())
-                return await response.json()              
-        
+                return await response.json()
 
-    async def send_text_message(self, 
-                                lead: WhatsappLead, 
-                                text: str, 
-                                metadata: dict = {}, 
+
+    async def send_text_message(self,
+                                lead: WhatsappLead,
+                                text: str,
+                                metadata: dict = {},
                                 is_partial: bool = True,
                                 reply_to: str = None):
         """ Send a text message to the lead. The simplest way to send a message to the lead.
-        
+
         Args:
             - lead[WhatsappLead]: The lead to send the message
             - text[str]: The text to send
@@ -453,25 +499,25 @@ class WhatsappConnector(BaseConnector):
             - is_partial[bool]: If the message is partial or not
             - reply_to[str]: wamid of the message to quote
         """
-        
+
         assert isinstance(lead, WhatsappLead), "lead must be instance of WhatsappLead"
-        
+
         dest_label = lead.phone or lead.user_id
         data = {
             "messaging_product": "whatsapp",
             "recipient_type": "individual",
             "type": "text",
             "text": {
-                "preview_url": False, 
+                "preview_url": False,
                 "body": text
             },
             **lead.destination_fields(),
             **_context_fields(reply_to),
         }
-        
+
         headers = build_headers(self.token)
         log.info(f"Sending message to {dest_label}")
-        
+
         session = await self._get_session()
         async with session.post(f"{self.url}", headers=headers, json=data) as r:
             if r.status == 200:
@@ -479,20 +525,20 @@ class WhatsappConnector(BaseConnector):
             else:
                 log.error(await r.json())
 
-    async def send_select_message(self, 
-                                  lead: WhatsappLead, 
+    async def send_select_message(self,
+                                  lead: WhatsappLead,
                                   text: str,
                                   options: list[str],
                                   header: str = None,
                                   footer: str = None,
                                   button_text: str = None,
                                   list_title: str = None,
-                                  metadata: dict = {}, 
+                                  metadata: dict = {},
                                   is_partial: bool = True,
                                   reply_to: str = None):
         """ Send a select message to the lead. This will send a message with a list of options
         to the lead. The lead will be able to select one of the options.
-        
+
         Args:
             - lead[WhatsappLead]: The lead to send the message
             - text[str]: The text to send with the options
@@ -502,17 +548,17 @@ class WhatsappConnector(BaseConnector):
             - metadata[dict]: Metadata to send with the message
             - is_partial[bool]: If the message is partial or not
             - reply_to[str]: wamid of the message to quote
-        """        
+        """
         assert isinstance(lead, WhatsappLead), "lead must be instance of WhatsappLead"
         assert options is not None, "Options not provided"
         assert len(options) > 0, "Options must be a list of strings"
-        
+
         rows = [opt if isinstance(opt, dict) else {"title": opt} for opt in options]
-        
+
         if len(rows) > LIST_MAX_ROWS:
             log.critical(f"The maximum number of options is {LIST_MAX_ROWS}. Got: {options}")
             rows = rows[:LIST_MAX_ROWS]
-        
+
         # Row ids are the position, not the title: titles get shortened and
         # two shortened titles could collide.
         items = [
@@ -523,11 +569,11 @@ class WhatsappConnector(BaseConnector):
             )
             for index, row in enumerate(rows)
         ]
-        
+
         section = {"rows": [json.loads(str(item)) for item in items]}
         if list_title:
             section["title"] = list_title[:SECTION_TITLE_LIMIT]
-        
+
         response = await self._send_select(
             destination={**lead.destination_fields(), **_context_fields(reply_to)},
             list=_drop_none({
@@ -537,20 +583,20 @@ class WhatsappConnector(BaseConnector):
                 "footer": _footer(footer),
                 "action": {
                     "sections": [section],
-                    "button": button_text                    
+                    "button": button_text
                 },
             })
         )
         log.debug(f"Select message response: {response}")
-    
-    
-    async def send_buttons_message(self, 
-                                  lead: WhatsappLead, 
+
+
+    async def send_buttons_message(self,
+                                  lead: WhatsappLead,
                                   text: str,
                                   options: list[str],
                                   header: str = None,
                                   footer: str = None,
-                                  metadata: dict = {}, 
+                                  metadata: dict = {},
                                   is_partial: bool = True,
                                   header_image_url: str = None,
                                   reply_to: str = None):
@@ -558,7 +604,7 @@ class WhatsappConnector(BaseConnector):
         to the lead. The lead will be able to select one of the options.
         For WhatsApp, the maximum number of buttons is 3. And the message is a interactive message with
         reply buttons.
-        
+
         Args:
             - lead[WhatsappLead]: The lead to send the message
             - text[str]: The text to send with the options
@@ -569,20 +615,20 @@ class WhatsappConnector(BaseConnector):
             - is_partial[bool]: If the message is partial or not
             - header_image_url[str]: Public image URL for the header
             - reply_to[str]: wamid of the message to quote
-        """        
+        """
         assert isinstance(lead, WhatsappLead), "lead must be instance of WhatsappLead"
         assert options is not None, "Options not provided"
         assert len(options) > 0, "Options must be a list of strings"
-        
+
         options = [opt[:REPLY_BUTTON_TITLE_LIMIT] for opt in options]
-        
+
         if len(options) > 3:
             log.critical(f"The maximum number of options is 3. Got: {options}")
             # trim options to 3
             options = options[:3]
-        
+
         buttons = [ReplyButton(title=opt) for opt in options]
-        
+
         response = await self._send_reply_button(
             destination={**lead.destination_fields(), **_context_fields(reply_to)},
             button=_drop_none({
@@ -595,13 +641,13 @@ class WhatsappConnector(BaseConnector):
                 }
             })
         )
-        log.debug(f"Select message response: {response}")    
-    
-    async def send_link_message(self, 
-                                lead: WhatsappLead, 
-                                text: str, 
-                                links: list, 
-                                metadata: dict = {}, 
+        log.debug(f"Select message response: {response}")
+
+    async def send_link_message(self,
+                                lead: WhatsappLead,
+                                text: str,
+                                links: list,
+                                metadata: dict = {},
                                 is_partial: bool = True,
                                 header: str = None,
                                 header_image_url: str = None,
@@ -610,14 +656,14 @@ class WhatsappConnector(BaseConnector):
         """ Send a link message to the lead. When you need to send a link to some platforms
         like WhatsApp, the platform will automatically generate a preview of the link and embed a link
         to the text in a normal message.
-        This method will help you to send a link message most effectively, hidden the preview and 
+        This method will help you to send a link message most effectively, hidden the preview and
         embeding the link into a button. This will bring a better user experience.
-        
+
         Args:
-        
+
             - lead[WhatsappLead]: The lead to send the message
             - text[str]: The text to send with the link
-            - links[list]: A list of dictionaries containing the link data. 
+            - links[list]: A list of dictionaries containing the link data.
             Each dictionary must have a `text` and `url` key.
             - metadata[dict]: Metadata to send with the message
             - is_partial[bool]: If the message is partial or not
@@ -625,9 +671,9 @@ class WhatsappConnector(BaseConnector):
             - header_image_url[str]: Public image URL for the header
             - footer[str]: Footer text
             - reply_to[str]: wamid of the message to quote
-    
+
         Example:
-            
+
             ```python
             links = [
                 {"text": "Go to Google", "url": "https://www.google.com"},
@@ -635,13 +681,13 @@ class WhatsappConnector(BaseConnector):
             ]
             await conn.send_link_message(ctx.lead, text="Please follow this link", links=links)
             ```
-    
+
         """
         assert isinstance(lead, WhatsappLead), "lead must be instance of WhatsappLead"
         assert links is not None, "Links not provided"
         assert len(links) > 0, "Links must be a list of dictionaries"
         assert text is not None, "Text not provided"
-        
+
         dest_label = lead.phone or lead.user_id
         log.debug(f"Sending Link Message to {dest_label}, text: {text}, url: {links}")
         response = await self._send_link(
@@ -653,26 +699,26 @@ class WhatsappConnector(BaseConnector):
             header=header,
             image_url=header_image_url,
         )
-         
+
     async def send_typing_action(self, lead):
         """Send typing action to the lead. This will show the typing action in the chat.
-        
+
         Args:
             - lead[TelegramLead]: The lead to send the typing action
-        """    
+        """
         assert isinstance(lead, WhatsappLead), "lead must be instance of WhatsappLead"
         # do nothing, there is no typing action in whatsapp cloud api
         log.warning(f"Whatsapp typing action not currently supported by Cloud API")
         pass
-    
-    
+
+
     async def send_message(self, message: OutgoingMessage):
         assert isinstance(message, OutgoingMessage),\
             "message must be an instance of OutgoingMessage"
         assert isinstance(message.lead, WhatsappLead),\
             "lead must be an instance of TelegramLead"
         lead = message.lead
-        
+
         reply_to = getattr(message, "reply_to", None)
 
         if message.type == OutgoingMessageType.TEXT:
@@ -680,49 +726,49 @@ class WhatsappConnector(BaseConnector):
             "message must be an instance of OutgoingMessage"
             # Only pass reply_to when set: subclasses may override
             # send_text_message with the older signature.
-            await self.send_text_message(lead, 
-                                         message.content, 
-                                         metadata=message.metadata, 
+            await self.send_text_message(lead,
+                                         message.content,
+                                         metadata=message.metadata,
                                          is_partial=message.is_partial,
                                          **({"reply_to": reply_to} if reply_to else {}))
-            
+
         if message.type == OutgoingMessageType.SELECT:
             assert isinstance(message, OutgoingSelectMessage),\
             "message must be an instance of OutgoingSelectMessage"
-            
-            await self.send_select_message(lead, 
-                                           message.content, 
-                                           options=message.rows, 
+
+            await self.send_select_message(lead,
+                                           message.content,
+                                           options=message.rows,
                                            header=message.header,
                                            footer=message.footer,
-                                           metadata=message.metadata, 
+                                           metadata=message.metadata,
                                            button_text=message.button,
                                            list_title=message.list_title,
                                            is_partial=message.is_partial,
                                            reply_to=reply_to)
-            
+
         if message.type == OutgoingMessageType.BUTTONS:
             assert isinstance(message, OutgoingButtonsMessage),\
             "message must be an instance of OutgoingSelectMessage"
-            
-            await self.send_buttons_message(lead, 
-                                           message.content, 
-                                           options=message.options, 
+
+            await self.send_buttons_message(lead,
+                                           message.content,
+                                           options=message.options,
                                            header=message.header,
                                            footer=message.footer,
-                                           metadata=message.metadata, 
+                                           metadata=message.metadata,
                                            is_partial=message.is_partial,
                                            header_image_url=message.header_image_url,
-                                           reply_to=reply_to)            
-        
+                                           reply_to=reply_to)
+
         if message.type == OutgoingMessageType.LINK:
             assert isinstance(message, OutgoingLinkMessage),\
             "message must be an instance of OutgoingLinkMessage"
-            
-            await self.send_link_message(lead, 
-                                         message.content, 
-                                         links=message.links, 
-                                         metadata=message.metadata, 
+
+            await self.send_link_message(lead,
+                                         message.content,
+                                         links=message.links,
+                                         metadata=message.metadata,
                                          is_partial=message.is_partial,
                                          header=message.header,
                                          header_image_url=message.header_image_url,
@@ -761,8 +807,8 @@ class WhatsappConnector(BaseConnector):
                 log.error(await r.json())
 
 
-    async def _send_link(self, 
-                         link_label: str, 
+    async def _send_link(self,
+                         link_label: str,
                          body: str | None,
                          link: str,
                          destination: dict,
@@ -784,7 +830,7 @@ class WhatsappConnector(BaseConnector):
                         "display_text": link_label,
                         "url": link
                     }
-                }                
+                }
             })
         )
 
@@ -816,7 +862,7 @@ class WhatsappConnector(BaseConnector):
         """
         assert isinstance(destination, dict) and destination, "Destination must be a non-empty dictionary"
         assert isinstance(button, dict), "Button must be a dictionary"
-        
+
         dest_label = destination.get("to") or destination.get("recipient")
         data = {
             "messaging_product": "whatsapp",
@@ -824,7 +870,7 @@ class WhatsappConnector(BaseConnector):
             "interactive": self._create_button(button),
             **destination,
         }
-        
+
         log.debug(f"Sending buttons to {dest_label}")
         headers = build_headers(self.token)
         session = await self._get_session()
@@ -832,11 +878,11 @@ class WhatsappConnector(BaseConnector):
             if r.status == 200:
                 log.debug(f"Message sent to {dest_label}")
             else:
-                log.error(await r.json())     
-                    
+                log.error(await r.json())
+
     async def _send_select(
-        self, 
-        list: Dict[Any, Any], 
+        self,
+        list: Dict[Any, Any],
         destination: dict
     ) -> Dict[Any, Any]:
         """
@@ -866,8 +912,8 @@ class WhatsappConnector(BaseConnector):
                 log.error(await r.json())
 
     async def _send_reply_button(
-        self, 
-        button: Dict[Any, Any], 
+        self,
+        button: Dict[Any, Any],
         destination: dict
     ) -> Dict[Any, Any]:
         """
@@ -882,7 +928,7 @@ class WhatsappConnector(BaseConnector):
         """
         if len(button["action"]["buttons"]) > 3:
             raise ValueError("The maximum number of buttons is 3.")
-        
+
         dest_label = destination.get("to") or destination.get("recipient")
         data = {
             "messaging_product": "whatsapp",
@@ -900,7 +946,7 @@ class WhatsappConnector(BaseConnector):
                 log.error(await r.json())
 
     async def _send_cta_url(
-        self, cta_url: Dict[Any, Any], 
+        self, cta_url: Dict[Any, Any],
         destination: dict
     ) -> Dict[Any, Any]:
         """
@@ -911,7 +957,7 @@ class WhatsappConnector(BaseConnector):
             destination[dict]: Cloud API destination (`to` and/or `recipient`)
 
         check
-        
+
         """
         dest_label = destination.get("to") or destination.get("recipient")
         data = {
@@ -929,11 +975,11 @@ class WhatsappConnector(BaseConnector):
             else:
                 log.error(await r.json())
 
-    async def send_document_message(self, lead, content: str | bytes | BinaryIO, 
+    async def send_document_message(self, lead, content: str | bytes | BinaryIO,
                                     filename:str, caption:str = None, metadata: dict = {}, is_partial: bool = True):
         dest_label = lead.phone or lead.user_id
         log.debug(f"Sending document {filename} (caption:{caption}) message to {dest_label}")
-        
+
         assert isinstance(lead, WhatsappLead), "lead must be instance of WhatsappLead"
         assert isinstance(filename, str), "filename must be a string"
         if not dest_label:
@@ -943,9 +989,9 @@ class WhatsappConnector(BaseConnector):
                 "Sending document using BSUID; pywa `to` may not accept recipient. "
                 f"user_id={lead.user_id}"
             )
-        
+
         from pywa import WhatsApp
-        
+
         # get mimet type from filename
         import mimetypes
         mime_type, _ = mimetypes.guess_type(filename)

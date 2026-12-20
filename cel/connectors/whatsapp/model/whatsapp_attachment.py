@@ -1,10 +1,13 @@
 from aiogram import Bot
 from loguru import logger as log
 from cel.connectors.whatsapp.model.media_utils import query_media_url
+from cel.connectors.whatsapp.errors import WhatsAppMediaError
 from cel.gateway.model.attachment import FileAttachment, \
                                         LocationAttachment, \
                                         MessageAttachmentType, \
                                         ContactAttachment
+from typing import Optional
+import aiohttp
 
 
 sample_data = {
@@ -61,7 +64,7 @@ sample_data = {
 
 class WhatsappAttachment(FileAttachment):
 
-    def __init__(self,  
+    def __init__(self,
                  type: MessageAttachmentType = None,
                  title: str = None,
                  description: str = None,
@@ -72,16 +75,16 @@ class WhatsappAttachment(FileAttachment):
                  height: int = None,
                  file_url: str = None,
                  caption: str = None):
-        
+
         super().__init__(title, description, mimeType=mimeType, metadata=metadata, type=type)
         self.fileSize: int = fileSize
         self.width: int = width
         self.height: int = height
-        assert isinstance(file_url, str), "file_url must be a string"
+        if file_url is not None and not isinstance(file_url, str):
+            raise TypeError(f"file_url must be a string or None, got {type(file_url).__name__}")
         self.file_url = file_url
-        # self.file_url: str = file_url,
         self.caption: str = caption
-    
+
     def to_dict(self):
         data = super().to_dict()
         data['fileSize'] = self.fileSize
@@ -89,7 +92,7 @@ class WhatsappAttachment(FileAttachment):
         data['height'] = self.height
         data['file_url'] = self.file_url
         return data
-    
+
     @classmethod
     def from_dict(cls, attachment_dict):
         return WhatsappAttachment(
@@ -103,46 +106,97 @@ class WhatsappAttachment(FileAttachment):
             height=attachment_dict.get("height"),
             file_url=attachment_dict.get("file_url")
         )
-    
+
     def __str__(self):
         return f"WhatsappAttachment: {self.title}"
-    
+
     def __repr__(self):
         return f"WhatsappAttachment: {self.title}"
-    
-    
+
+
     @classmethod
     async def load_from_message(cls, data: dict, token: str, phone_number_id: str,
-                                base_url: str | None = None):
-        assert isinstance(data, dict), "data must be a dictionary"
+                                base_url: str | None = None,
+                                session: Optional[aiohttp.ClientSession] = None,
+                                timeout: Optional[aiohttp.ClientTimeout] = None):
+        """Load an attachment from a WhatsApp webhook payload.
+
+        Args:
+            data: The webhook payload dict.
+            token: The Meta Access Token.
+            phone_number_id: The Meta Phone Number Id.
+            base_url: Graph API base URL, defaults to Meta's.
+            session: Optional aiohttp session for connection pooling.
+            timeout: Optional timeout for media lookups.
+
+        Returns:
+            A WhatsappAttachment, LocationAttachment, ContactAttachment, or None
+            if the message type is not supported or media lookup fails.
+
+        Note:
+            Media lookup failures are logged but do not raise exceptions.
+            The caller receives None and should handle accordingly.
+        """
+        if not isinstance(data, dict):
+            raise TypeError("data must be a dictionary")
         msg = data.get("entry")[0].get("changes")[0].get("value").get("messages")[0]
 
-        # check if the message has a photo
         if 'image' in msg:
             log.info("Loading image from message")
-            return await cls.load_image_from_message(data, token, phone_number_id, base_url=base_url)
+            return await cls.load_image_from_message(
+                data, token, phone_number_id,
+                base_url=base_url, session=session, timeout=timeout
+            )
         if 'contacts' in msg:
             log.info("Loading contact from message")
             return await cls.load_contact_from_message(data)
-            
+
         if 'location' in msg:
             log.info("Loading location from message")
             return cls.load_location_from_message(data)
-        # if 'voice' in msg:
-        #     return await cls.load_audio_from_message(message, token)
-        
+
+        return None
+
     @classmethod
     async def load_image_from_message(cls, data: dict, token: str, phone_number_id: str,
-                                      base_url: str | None = None):
-        
+                                      base_url: str | None = None,
+                                      session: Optional[aiohttp.ClientSession] = None,
+                                      timeout: Optional[aiohttp.ClientTimeout] = None):
+        """Load an image attachment from a WhatsApp webhook payload.
+
+        Args:
+            data: The webhook payload dict.
+            token: The Meta Access Token.
+            phone_number_id: The Meta Phone Number Id.
+            base_url: Graph API base URL, defaults to Meta's.
+            session: Optional aiohttp session for connection pooling.
+            timeout: Optional timeout for media lookups.
+
+        Returns:
+            A WhatsappAttachment with image data, or None if the media lookup fails.
+        """
         msg = data.get("entry")[0].get("changes")[0].get("value").get("messages")[0]
         image = msg.get('image')
-        
+
         caption = image.get('caption', '')
         mime_type = image.get('mime_type', 'image/jpeg')
         file_id = image.get('id')
         sha256 = image.get('sha256')
-        file_url = await query_media_url(file_id, token, base_url=base_url)
+        wamid = msg.get('id')
+
+        file_url = None
+        try:
+            file_url = await query_media_url(
+                file_id, token,
+                base_url=base_url, session=session, timeout=timeout
+            )
+        except WhatsAppMediaError as e:
+            log.error(
+                f"Media lookup failed for image: wamid={wamid}, media_id={file_id}, "
+                f"status={e.status_code}, reason={e.reason}"
+            )
+            return None
+
         metadata = {
             'sha256': sha256,
             'file_id': file_id,
@@ -150,7 +204,7 @@ class WhatsappAttachment(FileAttachment):
             'phone_number_id': phone_number_id,
             'token': token
         }
-        
+
         return WhatsappAttachment(
             type=MessageAttachmentType.IMAGE,
             title=caption,
@@ -161,8 +215,8 @@ class WhatsappAttachment(FileAttachment):
             fileSize=None,
             width=None,
             height=None
-        )        
-    
+        )
+
 
     @classmethod
     def load_location_from_message(cls, data: dict):
@@ -183,7 +237,7 @@ class WhatsappAttachment(FileAttachment):
         msg = data.get("entry")[0].get("changes")[0].get("value").get("messages")[0]
         contact = msg.get('contacts')[0]
         name = contact.get('name', {}).get('formatted_name', '')
-        metadata = contact        
+        metadata = contact
 
         return ContactAttachment(
             name=name,
