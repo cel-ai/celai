@@ -17,6 +17,11 @@ from cel.gateway.model.message import ConversationLead, Message
 from cel.gateway.model.message_gateway_context import MessageGatewayContext
 from cel.gateway.model.middleware import BaseMiddleware
 from cel.gateway.model.outgoing import OutgoingMessage, OutgoingTextMessage
+from cel.gateway.session_lock import (
+    BaseSessionLockProvider,
+    SessionLockTimeoutError,
+    build_session_lock_key,
+)
 from cel.message_enhancers.default_message_enhancer import DefaultMessageEnhancer
 
 
@@ -90,6 +95,19 @@ class MessageGateway:
         - auto_voice_response (bool, optional): If True, the gateway will automatically send voice messages in 
         response to text messages from users. Defaults to False.
         
+        - session_lock (BaseSessionLockProvider, optional): Serializes process_message() per session:
+        a message waits until the previous message of the same session went through incoming
+        middlewares, the assistant and response delivery. Use InMemorySessionLockProvider for a
+        single worker and RedisSessionLockProvider for multiple workers or pods. Defaults to None
+        (no locking). If the lock cannot be acquired before the provider's timeout, the message
+        is dropped and an error is logged.
+        
+        - session_lock_key_fn (Callable[[ConversationLead], str], optional): Builds the lock key of a
+        lead, overriding the default (the lead session id). Defaults to None.
+        
+        - include_partner_id (bool, optional): Scope the default lock key by the lead's partner_id
+        (attribute or metadata["partner_id"]) when present. Defaults to False.
+        
     """
     
     #singleton
@@ -113,7 +131,10 @@ class MessageGateway:
                  gateway_api_key: str = None,
                  gateway_api_key_header: str = "x-api-key",
                  auto_voice_response: bool = False,
-                 on_startup: list[Callable] = None
+                 on_startup: list[Callable] = None,
+                 session_lock: BaseSessionLockProvider = None,
+                 session_lock_key_fn: Callable[[ConversationLead], str] = None,
+                 include_partner_id: bool = False
                 ):
         self.__class__._instance = self
         self.callbacks_manager = HttpCallbackProvider()
@@ -184,6 +205,11 @@ class MessageGateway:
         self.middlewares = middlewares or []
         self.message_enhancer = message_enhancer or DefaultMessageEnhancer()
         self.auto_voice_response = auto_voice_response
+        assert session_lock is None or isinstance(session_lock, BaseSessionLockProvider),\
+            "session_lock must be an instance of BaseSessionLockProvider"
+        self.session_lock = session_lock
+        self.session_lock_key_fn = session_lock_key_fn
+        self.include_partner_id = include_partner_id
         
     def register_middleware(self, 
                             middleware: Callable[[Message, BaseConnector, BaseAssistant], bool]):
@@ -408,6 +434,10 @@ class MessageGateway:
 
             While the gateway is paused (see pause()), the message is dropped before
             any middleware, command, event or assistant call, and nothing is yielded.
+
+            When a session_lock is configured, the session lock is acquired before the incoming
+            middlewares and held until the response has been delivered (with capture_response=True,
+            until the caller finishes consuming or closes the generator).
         """
         if self.paused:
             lead = getattr(message, "lead", None)
@@ -415,6 +445,40 @@ class MessageGateway:
             log.warning(f"Message gateway is paused, ignoring message from session: {session}")
             return
 
+        lead = message.lead if isinstance(message, Message) else None
+        if self.session_lock is None or lead is None:
+            async for chunk in self._process_message_turn(message, mode, capture_response):
+                yield chunk
+            return
+
+        try:
+            lock_key = self.get_session_lock_key(lead)
+        except Exception as e:
+            log.error(f"Message Gateway Error: cannot build session lock key: {e}")
+            raise ValueError("Message Gateway Error") from e
+
+        try:
+            handle = await self.session_lock.acquire(lock_key)
+        except SessionLockTimeoutError as e:
+            log.error(f"Dropping message from session {lead.get_session_id()}: {e}")
+            return
+
+        try:
+            async for chunk in self._process_message_turn(message, mode, capture_response):
+                yield chunk
+        finally:
+            try:
+                await self.session_lock.release(handle)
+            except Exception as e:
+                log.error(f"Error releasing session lock '{lock_key}': {e}")
+
+    def get_session_lock_key(self, lead: ConversationLead) -> str:
+        """Lock key used by the session lock for this lead."""
+        return build_session_lock_key(lead,
+                                      include_partner_id=self.include_partner_id,
+                                      lock_key_fn=self.session_lock_key_fn)
+
+    async def _process_message_turn(self, message: Message, mode: StreamMode, capture_response: bool):
         try:
             assert message is not None, "Message is None"
             assert isinstance(message, Message), "Message is not of type Message"
