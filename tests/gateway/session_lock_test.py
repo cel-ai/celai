@@ -214,7 +214,9 @@ async def test_redis_timeout_raises_session_lock_timeout_error():
     started = loop.time()
     with pytest.raises(SessionLockTimeoutError) as exc:
         await provider.acquire("s1")
-    assert 0.1 <= loop.time() - started < 1
+    elapsed = loop.time() - started
+    # 0.095 tolerance: uvloop ms clock granularity + IEEE-754 float rounding
+    assert 0.095 <= elapsed < 1
     assert exc.value.lock_key == "s1"
     assert exc.value.timeout_s == 0.1
     await provider.release(handle)
