@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.9.1](https://github.com/cel-ai/celai/compare/v0.9.0...v0.9.1) (2026-12-20)
+
+
+### Bug Fixes
+
+* **whatsapp:** async media lookup with timeout, error handling, and clean shutdown ([#140](https://github.com/cel-ai/celai/issues/140)) ([af2fb24](https://github.com/cel-ai/celai/commit/af2fb24f00dc4ea4dc1570c0a6020407687c0bed)), closes [#136](https://github.com/cel-ai/celai/issues/136) [#137](https://github.com/cel-ai/celai/issues/137) [#138](https://github.com/cel-ai/celai/issues/138)
+
 ## [0.9.0](https://github.com/cel-ai/celai/compare/v0.8.0...v0.9.0) (2026-12-20)
 
 
