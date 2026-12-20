@@ -43,7 +43,6 @@ class VAPIConnector(BaseConnector):
         log.debug("Creating VAPI connector")
         self.prefix = '/vapi'
         self.router = APIRouter(prefix=self.prefix)
-        self.paused = False
         # generate shortuuid for security token
         self.__create_routes(self.router)
     
@@ -74,9 +73,6 @@ class VAPIConnector(BaseConnector):
             
             msg = await VAPIMessage.load_from_message(payload, connector=self)
             
-            if self.paused:
-                log.debug("Connector VAPI is paused, ignoring message")
-                return 
                         
             if self.gateway:
                 id = "vapi-" + shortuuid.uuid()
@@ -155,10 +151,3 @@ class VAPIConnector(BaseConnector):
         log.debug("Shutting down VAPI connector")
         
         
-    def pause(self):
-        log.debug("Pausing VAPI connector")
-        self.paused = True
-    
-    def resume(self):
-        log.debug("Resuming VAPI connector")
-        self.paused = False
