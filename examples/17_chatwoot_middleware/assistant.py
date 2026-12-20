@@ -47,7 +47,9 @@ woot = ChatwootMiddleware(
     access_key=os.environ.get("CHATWOOT_ACCESS_KEY"), 
     account_id=os.environ.get("CHATWOOT_ACCOUNT_ID"), 
     inbox_name="demo_api_channel",
-    auto_create_inbox=True
+    auto_create_inbox=True,
+    # Shared by every pod; random per process when unset
+    security_token=os.environ.get("CHATWOOT_SECURITY_TOKEN"),
 )
 
 
