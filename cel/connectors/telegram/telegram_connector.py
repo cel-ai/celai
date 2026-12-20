@@ -46,7 +46,6 @@ class TelegramConnector(BaseConnector):
         self.token = token or os.getenv("TELEGRAM_TOKEN")     
         self.router = APIRouter(prefix="/telegram")
         self.bot = Bot(token)
-        self.paused = False
         # generate shortuuid for security token
         self.security_token = shortuuid.uuid()
         self.__create_routes(self.router)
@@ -124,9 +123,6 @@ class TelegramConnector(BaseConnector):
             msg = await TelegramMessage.load_from_message(msg, self.token, connector=self)
             
             
-            if self.paused:
-                log.warning("Connector is paused, ignoring message")
-                return 
             if self.gateway:
                 async for m in self.gateway.process_message(msg, mode=self.stream_mode):
                     pass
@@ -384,11 +380,3 @@ class TelegramConnector(BaseConnector):
     def shutdown(self, context: MessageGatewayContext):
         log.debug("Shutting down telegram connector")
         async_run(self.bot.delete_webhook(), then=lambda r: log.debug(f'Webhook deleted: {r}'))
-        
-    def pause(self):
-        log.debug("Pausing telegram connector")
-        self.paused = True
-    
-    def resume(self):
-        log.debug("Resuming telegram connector")
-        self.paused = False

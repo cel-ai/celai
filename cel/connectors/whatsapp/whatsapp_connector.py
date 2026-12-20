@@ -167,7 +167,6 @@ class WhatsappConnector(BaseConnector):
         self.verification_handler = nothing
         self.app_secret = app_secret.strip() if app_secret and app_secret.strip() else None
         self.ssl = _resolve_ssl(ssl, ssl_context, ca_bundle_path)
-        self.paused = False
         log.debug("Whatsapp Connector initialized")
 
     def security_warnings(self) -> list[dict]:
@@ -262,9 +261,6 @@ class WhatsappConnector(BaseConnector):
                                                         token=self.token, 
                                                         phone_number_id=self.phone_number_id, 
                                                         connector=self)
-                if self.paused:
-                    log.warning("Connector is paused, ignoring message")
-                    return
                 await self.__mark_as_read(msg.id)
                 if self.gateway:
                     async for m in self.gateway.process_message(msg, mode=self.stream_mode):
@@ -304,13 +300,6 @@ class WhatsappConnector(BaseConnector):
 
     def shutdown(self, context: MessageGatewayContext):
         pass
-
-    def pause(self):
-        self.paused = True
-
-    def resume(self):
-        self.paused = False
-        
 
     async def __mark_as_read(self, message_id: str) -> dict:
         """Mark a message as read"""

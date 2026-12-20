@@ -23,7 +23,6 @@ class CliConnector(BaseConnector):
     def __init__(self, stream_mode: StreamMode = StreamMode.SENTENCE):
         log.debug("Creating CLI connector")
         self.router = APIRouter(prefix="/cli")
-        self.paused = False
         self.stream_mode = stream_mode
 
     def cli_listener(self):
@@ -48,9 +47,6 @@ class CliConnector(BaseConnector):
             log.debug(payload)
             msg = await CliMessage.load_from_message(payload, connector=self)
             
-            if self.paused:
-                log.warning("Connector is paused, ignoring message")
-                return 
             if self.gateway:
                 async for m in self.gateway.process_message(msg, mode=self.stream_mode):
                     pass
@@ -159,11 +155,3 @@ class CliConnector(BaseConnector):
     def shutdown(self, context: MessageGatewayContext):
         log.debug("Shutting down telegram connector")
         # async_run(self.bot.delete_webhook(), then=lambda r: log.debug(f'Webhook deleted: {r}'))
-        
-    def pause(self):
-        log.debug("Pausing telegram connector")
-        self.paused = True
-    
-    def resume(self):
-        log.debug("Resuming telegram connector")
-        self.paused = False

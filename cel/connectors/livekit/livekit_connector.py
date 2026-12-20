@@ -27,7 +27,6 @@ class LiveKitConnector(BaseConnector):
         log.debug("Creating LiveKit connector")
         self.prefix = '/livekit'
         self.router = APIRouter(prefix=self.prefix)
-        self.paused = False
         self.gateway = None
         self.__create_routes(self.router)
     
@@ -100,11 +99,3 @@ class LiveKitConnector(BaseConnector):
 
     def shutdown(self, context: MessageGatewayContext):
         log.debug("Shutting down LiveKit connector")
-    
-    def pause(self):
-        log.debug("Pausing LiveKit connector")
-        self.paused = True
-
-    def resume(self):
-        log.debug("Resuming LiveKit connector")
-        self.paused = False
