@@ -13,6 +13,26 @@ To initialize the `Whatsapp Connector`, you need to provide the Meta Access Toke
 - `verify_token` (str): The verification token used for webhook verification. This is required.
 - `endpoint_prefix` (str, optional): The prefix for the webhook endpoint. Defaults to `"/whatsapp"`.
 - `stream_mode` (StreamMode, optional): The mode for streaming messages. Defaults to `StreamMode.SENTENCE`. See [Stream Modes](./stream_mode.md) for more information.
+- `app_secret` (str, optional): The Meta App Secret. When set, webhooks without a valid `X-Hub-Signature-256` header are rejected.
+- `ssl` (bool, optional): Verify TLS certificates on Cloud API calls. Defaults to `False`.
+- `ssl_context` (ssl.SSLContext, optional): SSL context for Cloud API calls. Takes precedence over `ssl`.
+- `ca_bundle_path` (str, optional): CA bundle file used to verify Cloud API certificates, for networks with their own CA. Takes precedence over `ssl`. Cannot be combined with `ssl_context`.
+
+## Security
+
+Set `app_secret` so the connector checks the `X-Hub-Signature-256` header Meta sends with every webhook. A missing or malformed header gets a 401 and a signature that doesn't match gets a 403; neither request is processed.
+
+Turn on TLS verification with `ssl=True`, or with `ca_bundle_path` / `ssl_context` if your network uses its own certificates.
+
+Without `app_secret`, or with TLS verification off, the connector still works but logs a warning on startup and the gateway's `/health/` response lists it under `warnings`. These settings will become required in a future version.
+
+```python
+wsp = WhatsappConnector(token=os.getenv("WHATSAPP_TOKEN"),
+                    phone_number_id=os.getenv("WHATSAPP_PHONE_NUMBER_ID"),
+                    verify_token="123456",
+                    app_secret=os.getenv("WHATSAPP_APP_SECRET"),
+                    ca_bundle_path="/etc/ssl/certs/corp-ca.pem")
+```
 
 
 ### Example
