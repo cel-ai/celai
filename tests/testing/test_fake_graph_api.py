@@ -128,7 +128,12 @@ async def test_media_lookup_and_download_are_served_offline(graph, tmp_path):
 
 @pytest.mark.asyncio
 async def test_unknown_media_is_404(graph):
-    assert await query_media_url("missing", ACCESS_TOKEN, base_url=graph.base_url) is None
+    from cel.connectors.whatsapp.exceptions import WhatsAppMediaError
+
+    with pytest.raises(WhatsAppMediaError) as exc_info:
+        await query_media_url("missing", ACCESS_TOKEN, base_url=graph.base_url)
+    assert exc_info.value.status_code == 404
+
     response = httpx.get(graph.media_download_url("missing"), headers=AUTH)
     assert response.status_code == 404
 

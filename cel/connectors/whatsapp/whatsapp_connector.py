@@ -328,10 +328,14 @@ class WhatsappConnector(BaseConnector):
             new_message = self.is_message(data)
             log.debug(f"New message: {new_message}")
             if new_message:
-                msg = await WhatsappMessage.load_from_message(data=data, 
-                                                        token=self.token, 
-                                                        phone_number_id=self.phone_number_id, 
-                                                        connector=self)
+                session = await self._get_session()
+                msg = await WhatsappMessage.load_from_message(
+                    data=data, 
+                    token=self.token, 
+                    phone_number_id=self.phone_number_id, 
+                    connector=self,
+                    session=session,
+                )
                 await self.__mark_as_read(msg.id)
                 if self.gateway:
                     async for m in self.gateway.process_message(msg, mode=self.stream_mode):
@@ -404,16 +408,20 @@ class WhatsappConnector(BaseConnector):
             asyncio.run(self._create_session())
             asyncio.run(self._start_dispatcher())
 
-    def shutdown(self, context: MessageGatewayContext):
-        try:
-            loop = asyncio.get_running_loop()
-            loop.create_task(self._stop_dispatcher())
-            loop.create_task(self._close_deduplicator())
-            loop.create_task(self._close_session())
-        except RuntimeError:
-            asyncio.run(self._stop_dispatcher())
-            asyncio.run(self._close_deduplicator())
-            asyncio.run(self._close_session())
+    async def shutdown(self, context: MessageGatewayContext):
+        """Shut down the connector, awaiting all cleanup tasks.
+
+        Stops the dispatcher (which cancels in-flight turn tasks so session
+        locks are released immediately), closes the deduplicator, and closes
+        the pooled HTTP session.
+        """
+        log.info("WhatsappConnector shutdown: stopping dispatcher")
+        await self._stop_dispatcher()
+        log.info("WhatsappConnector shutdown: closing deduplicator")
+        await self._close_deduplicator()
+        log.info("WhatsappConnector shutdown: closing HTTP session")
+        await self._close_session()
+        log.info("WhatsappConnector shutdown: complete")
 
     async def __mark_as_read(self, message_id: str) -> dict:
         """Mark a message as read"""

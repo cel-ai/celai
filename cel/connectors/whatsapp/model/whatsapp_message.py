@@ -41,28 +41,41 @@ class WhatsappMessage(Message):
                                 data: dict, 
                                 connector: BaseConnector, 
                                 token: str,
-                                phone_number_id: str = None):
+                                phone_number_id: str = None,
+                                session=None,
+                                timeout=None):
         
-        assert token is not None, "token must be provided for attachment download"
+        if token is None:
+            raise ValueError("token must be provided for attachment download")
         
-        assert isinstance(data, dict), "data must be a dictionary"
-        assert isinstance(connector, BaseConnector), "connector must be an instance of BaseConnector"
-        assert "entry" in data, "data must have an entry key"
+        if not isinstance(data, dict):
+            raise TypeError("data must be a dictionary")
+        if not isinstance(connector, BaseConnector):
+            raise TypeError("connector must be an instance of BaseConnector")
+        if "entry" not in data:
+            raise ValueError("data must have an entry key")
         
         entry = data.get("entry")
-        assert isinstance(entry, list), "entry must be a list"
-        assert len(entry) > 0, "entry must have at least one element"
+        if not isinstance(entry, list):
+            raise TypeError("entry must be a list")
+        if len(entry) == 0:
+            raise ValueError("entry must have at least one element")
         
         entry0 = entry[0]
-        assert isinstance(entry0, dict), "first entry must be a dictionary"
-        assert "changes" in entry0, "first entry must have a changes key"
+        if not isinstance(entry0, dict):
+            raise TypeError("first entry must be a dictionary")
+        if "changes" not in entry0:
+            raise ValueError("first entry must have a changes key")
         
         changes = entry0.get("changes")
-        assert isinstance(changes, list), "changes must be a list"
-        assert len(changes) > 0, "changes must have at least one element"
+        if not isinstance(changes, list):
+            raise TypeError("changes must be a list")
+        if len(changes) == 0:
+            raise ValueError("changes must have at least one element")
         
         change0 = changes[0]
-        assert isinstance(change0, dict), "first change must be a dictionary"
+        if not isinstance(change0, dict):
+            raise TypeError("first change must be a dictionary")
         
         change0 = change0.get("value")
         msg0 = change0.get("messages")[0]
@@ -90,8 +103,12 @@ class WhatsappMessage(Message):
         id = msg0.get("id")
         metadata = {}
         lead = WhatsappLead.from_whatsapp_message(data, connector=connector)
-        attach = await WhatsappAttachment.load_from_message(data, token, phone_number_id,
-                                                            base_url=getattr(connector, "base_url", None))
+        attach = await WhatsappAttachment.load_from_message(
+            data, token, phone_number_id,
+            base_url=getattr(connector, "base_url", None),
+            session=session,
+            timeout=timeout
+        )
         return WhatsappMessage(lead=lead,
                                id=id,
                                text=text,
