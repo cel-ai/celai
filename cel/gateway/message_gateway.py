@@ -1,4 +1,5 @@
 import asyncio
+import hmac
 from typing import Callable
 from langsmith import tracing_context
 from loguru import logger as log
@@ -80,8 +81,9 @@ class MessageGateway:
         - message_enhancer (Callable[[ConversationLead, str, bool], OutgoingMessage], optional): A function
         that enhances the outgoing message before it is sent to the connector. Defaults to None.
         
-        - gateway_api_key (str, optional): An API key for securing the gateway. If set, the gateway will
-        require the API key to be sent in the header of the request. Defaults to None.
+        - gateway_api_key (str, optional): An API key for securing the gateway admin routes. If set, the
+        gateway will require the API key to be sent in the header of every request to /gateway/* and
+        /middlewares/*. If not set (None or empty), those routes are not exposed at all. Defaults to None.
         
         - gateway_api_key_header (str, optional): The header key for the API key. Defaults to "x-api-key".
         
@@ -129,7 +131,10 @@ class MessageGateway:
             on_shutdown=[self.__shutdown]
         )
         
-        if gateway_api_key is not None:
+        self.gateway_api_key = gateway_api_key or None
+        self.gateway_api_key_header = gateway_api_key_header
+
+        if self.gateway_api_key:
             def path_is_secure(path: str):
                 for p in self.secured_paths:
                     if path.startswith(p):
@@ -144,13 +149,13 @@ class MessageGateway:
                     # The request must not reach the route handler when the key is
                     # missing or wrong: calling call_next first would execute the
                     # protected action and only then dress the response as a 401.
-                    if gateway_api_key_header not in request.headers:
+                    key = request.headers.get(self.gateway_api_key_header)
+                    if key is None:
                         log.error(f"API key not found in headers: {request.url}")
-                        log.warning(f"Add your API Key into header: {gateway_api_key_header}")
+                        log.warning(f"Add your API Key into header: {self.gateway_api_key_header}")
                         return JSONResponse(status_code=401, content={"detail": "Unauthorized"})
                     
-                    key = request.headers[gateway_api_key_header]
-                    if key != gateway_api_key:
+                    if not self.is_valid_api_key(key):
                         log.error(f"Invalid API key: {request.url}")
                         return JSONResponse(status_code=401, content={"detail": "Unauthorized"})
                 
@@ -167,7 +172,11 @@ class MessageGateway:
             return {"status": "ok"}
         
         self.app.include_router(health_router)
-        self.app.include_router(self.base_routes())
+        if self.gateway_api_key:
+            self.app.include_router(self.base_routes())
+        else:
+            log.warning("/gateway admin routes (pause, resume) are disabled because "
+                        "gateway_api_key is not set")
         self.assistant: BaseAssistant = assistant
         self.delivery_rate_control = delivery_rate_control
         self.delivery_rate_control_ratio = delivery_rate_control_ratio
@@ -182,6 +191,10 @@ class MessageGateway:
         # if middleware has a setup method, call it, passing self.app as the argument
         # only if the setup method has one argument
         if hasattr(middleware, "setup"):
+            if not self.gateway_api_key:
+                log.warning(f"HTTP routes of middleware {middleware.__class__.__name__} are not exposed "
+                            f"under /middlewares because gateway_api_key is not set")
+                return
             try:
                 # get middleware class name
                 name = middleware.__class__.__name__
@@ -195,19 +208,24 @@ class MessageGateway:
         
         
         
+    def is_valid_api_key(self, key: str | None) -> bool:
+        if not self.gateway_api_key or not isinstance(key, str):
+            return False
+        return hmac.compare_digest(key.encode("utf-8"), self.gateway_api_key.encode("utf-8"))
+
     def base_routes(self):
        
         router = APIRouter(prefix="/gateway", 
                            tags=["gateway"])
                 
-        @router.get("/pause")
-        async def get_pause():
+        @router.post("/pause")
+        async def post_pause():
             for connector in self.connectors:
                 connector.pause()
             return {"message": "paused"}
         
-        @router.get("/resume")
-        async def get_resume():
+        @router.post("/resume")
+        async def post_resume():
             for connector in self.connectors:
                 connector.resume()
             return {"message": "resumed"}
