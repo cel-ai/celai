@@ -8,7 +8,14 @@ from cel.connectors.whatsapp.constants import BASE_URL
 from cel.connectors.whatsapp.utils import build_headers
 
 
-def upload_media(media: str, token: str, phone_number_id: str) -> Union[Dict[Any, Any], None]:
+def _graph_url(base_url: str | None) -> str:
+    return (base_url or BASE_URL).rstrip("/")
+
+
+def upload_media(media: str,
+                 token: str,
+                 phone_number_id: str,
+                 base_url: str | None = None) -> Union[Dict[Any, Any], None]:
     """
     Uploads a media to the cloud api and returns the id of the media
 
@@ -16,6 +23,7 @@ def upload_media(media: str, token: str, phone_number_id: str) -> Union[Dict[Any
         media[str]: Path of the media to be uploaded
         token[str]: The Meta Access Token
         phone_number_id[str]: The Meta Phone Number Id
+        base_url[str]: Graph API base URL, defaults to Meta's
 
     ref: https://developers.facebook.com/docs/whatsapp/cloud-api/reference/media#
     """
@@ -38,7 +46,7 @@ def upload_media(media: str, token: str, phone_number_id: str) -> Union[Dict[Any
     log.info(f"Content-Type: {form_data.content_type}")
     log.info(f"Uploading media {media}")
     r = requests.post(
-        f"{BASE_URL}/{phone_number_id}/media",
+        f"{_graph_url(base_url)}/{phone_number_id}/media",
         headers=headers,
         data=form_data,
     )
@@ -51,20 +59,21 @@ def upload_media(media: str, token: str, phone_number_id: str) -> Union[Dict[Any
     return None
 
 
-def delete_media(media_id: str, token: str) -> Union[Dict[Any, Any], None]:
+def delete_media(media_id: str, token: str, base_url: str | None = None) -> Union[Dict[Any, Any], None]:
     """
     Deletes a media from the cloud api
 
     Args:
         media_id[str]: Id of the media to be deleted
         token[str]: The Meta Access Token
+        base_url[str]: Graph API base URL, defaults to Meta's
     """
     assert token is not None, "Token not provided"
     assert media_id is not None, "Media id not provided"
     
     log.info(f"Deleting media {media_id}")
     r = requests.delete(
-        f"{BASE_URL}/{media_id}", headers=build_headers(token))
+        f"{_graph_url(base_url)}/{media_id}", headers=build_headers(token))
     if r.status_code == 200:
         log.info(f"Media {media_id} deleted")
         return r.json()
@@ -74,23 +83,23 @@ def delete_media(media_id: str, token: str) -> Union[Dict[Any, Any], None]:
     return None
 
 
-def query_media_url(media_id: str, token: str) -> Union[str, None]:
+def query_media_url(media_id: str, token: str, base_url: str | None = None) -> Union[str, None]:
     """
     Query media url from media id obtained either by manually uploading media or received media
 
     Args:
         media_id[str]: Media id of the media
         token[str]: The Meta Access Token
+        base_url[str]: Graph API base URL, defaults to Meta's
 
     Returns:
         str: Media url
     """
     assert media_id is not None, "Media id not provided"
-    assert BASE_URL is not None, "Base url not provided"
     assert token is not None, "Token not provided"
 
     log.info(f"Querying media url for {media_id}")
-    r = requests.get(f"{BASE_URL}/{media_id}", headers=build_headers(token))
+    r = requests.get(f"{_graph_url(base_url)}/{media_id}", headers=build_headers(token))
     if r.status_code == 200:
         log.info(f"Media url queried for {media_id}")
         url = r.json()["url"]
