@@ -3,3 +3,15 @@ from .model.whatsapp_attachment import WhatsappAttachment
 from .model.whatsapp_lead import WhatsappLead
 from .model.whatsapp_message import WhatsappMessage
 from .whatsapp_connector import WhatsappConnector
+from .deduplication import (
+    MessageDeduplicator,
+    NoOpDeduplicator,
+    InMemoryDeduplicator,
+    RedisDeduplicator,
+    extract_wamid,
+)
+from .dispatcher import (
+    TaskDispatcher,
+    BackgroundTasksDispatcher,
+    RedisStreamDispatcher,
+)

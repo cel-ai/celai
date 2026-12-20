@@ -31,6 +31,16 @@ from cel.gateway.model.outgoing import OutgoingMessage,\
                                             OutgoingTextMessage
 from cel.gateway.model.outgoing.outgoing_message_buttons import OutgoingButtonsMessage
 from .functions.utils import changed_field, is_message, is_reaction
+from .deduplication import (
+    MessageDeduplicator,
+    NoOpDeduplicator,
+    extract_wamid,
+)
+from .dispatcher import (
+    TaskDispatcher,
+    BackgroundTasksDispatcher,
+    RedisStreamDispatcher,
+)
 
 
 
@@ -122,7 +132,7 @@ def verify_signature(app_secret: str, raw_body: bytes, header: str | None) -> bo
 
 
 class WhatsappConnector(BaseConnector):
-    def __init__(self, 
+    def __init__(self,
                  token: str = None,
                  phone_number_id: str = None,
                  allowed_numbers: list[str] = None,
@@ -133,6 +143,8 @@ class WhatsappConnector(BaseConnector):
                  app_secret: str | None = None,
                  ssl_context: ssl_lib.SSLContext | None = None,
                  ca_bundle_path: str | None = None,
+                 deduplicator: MessageDeduplicator | None = None,
+                 dispatcher: TaskDispatcher | None = None,
                  base_url: str | None = None):
         """
         Initialize the Async WhatsApp Cloud API Connector with the Meta Access Token and the Phone Number Id
@@ -150,6 +162,13 @@ class WhatsappConnector(BaseConnector):
             - ssl_context[ssl.SSLContext]: SSL context for Cloud API calls.
             - ca_bundle_path[str]: CA bundle file used to verify Cloud API certificates.
               Mutually exclusive with ssl_context.
+            - deduplicator[MessageDeduplicator]: Optional deduplicator for webhook messages.
+              When set, duplicate wamids (Meta at-least-once retries) are dropped before
+              processing. Defaults to NoOpDeduplicator (no deduplication).
+            - dispatcher[TaskDispatcher]: Optional task dispatcher for webhook processing.
+              When set, used instead of FastAPI BackgroundTasks. Use RedisStreamDispatcher
+              for durable, pod-restart-safe task processing. When None, BackgroundTasks
+              is used (default, backward compatible).
             - base_url[str]: Graph API base URL including the version, e.g.
               "https://graph.facebook.com/v25.0". Defaults to Meta's Graph API.
               Point it at a local fake (see cel.testing) to run offline.
@@ -159,7 +178,7 @@ class WhatsappConnector(BaseConnector):
         assert token is not None, "Token not provided"
         assert phone_number_id is not None, "Phone number id not provided"
         # assert verify_token is not None, "Verify token not provided"
-        
+
         self.token = token
         self.phone_number_id = phone_number_id
         self.allowed_numbers = allowed_numbers
@@ -171,6 +190,8 @@ class WhatsappConnector(BaseConnector):
         self.verification_handler = nothing
         self.app_secret = app_secret.strip() if app_secret and app_secret.strip() else None
         self.ssl = _resolve_ssl(ssl, ssl_context, ca_bundle_path)
+        self.deduplicator = deduplicator or NoOpDeduplicator()
+        self.dispatcher = dispatcher
         log.debug("Whatsapp Connector initialized")
 
     def security_warnings(self) -> list[dict]:
@@ -239,12 +260,25 @@ class WhatsappConnector(BaseConnector):
                 log.info("Received message from Whatsapp")
                 data = json.loads(raw_body)
                 log.debug(json.dumps(data, indent=2))
+
+                # SCL-02: Deduplicate by wamid before processing
+                wamid = extract_wamid(data)
+                if wamid:
+                    is_dup = await self.deduplicator.is_duplicate(wamid)
+                    if is_dup:
+                        log.debug(f"Dropped duplicate webhook for wamid {wamid[:20]}...")
+                        return {"success": True}
+
                 display_phone_number = get_display_phone_number(data)
                 if self.allowed_numbers and display_phone_number not in self.allowed_numbers:
                     log.warning(f"Display phone number {display_phone_number} is not allowed.")
                     return {"success": True}
                 else:
-                    background_tasks.add_task(self.__process_message, data)
+                    # SCL-02: Use pluggable dispatcher or fallback to BackgroundTasks
+                    if self.dispatcher is not None:
+                        await self.dispatcher.dispatch(self.__process_message, data)
+                    else:
+                        background_tasks.add_task(self.__process_message, data)
                     return {"success": True}
             except Exception as e:
                 # Avoid replaying the message
@@ -299,13 +333,44 @@ class WhatsappConnector(BaseConnector):
     def get_router(self) -> APIRouter:
         return self.__build_routes(self.endpoint_prefix)
 
+    async def _start_dispatcher(self) -> None:
+        """Start the dispatcher if it supports lifecycle management."""
+        if self.dispatcher is not None and hasattr(self.dispatcher, 'start'):
+            if isinstance(self.dispatcher, RedisStreamDispatcher):
+                self.dispatcher.set_handler(self.__process_message)
+            await self.dispatcher.start()
+
+    async def _stop_dispatcher(self) -> None:
+        """Stop the dispatcher if it supports lifecycle management."""
+        if self.dispatcher is not None and hasattr(self.dispatcher, 'stop'):
+            await self.dispatcher.stop()
+
+    async def _close_deduplicator(self) -> None:
+        """Close the deduplicator if it supports cleanup."""
+        if self.deduplicator is not None and hasattr(self.deduplicator, 'close'):
+            await self.deduplicator.close()
+
     def startup(self, context: MessageGatewayContext):
         log.warning(f"Be sure to setup in Meta Whatsapp Cloud API -> Webhoook this URL: {context.webhook_url}{self.endpoint_prefix}")
         for warning in self.security_warnings():
             log.warning(warning["message"])
+        # Start dispatcher in background if needed
+        import asyncio
+        try:
+            loop = asyncio.get_running_loop()
+            loop.create_task(self._start_dispatcher())
+        except RuntimeError:
+            asyncio.run(self._start_dispatcher())
 
     def shutdown(self, context: MessageGatewayContext):
-        pass
+        import asyncio
+        try:
+            loop = asyncio.get_running_loop()
+            loop.create_task(self._stop_dispatcher())
+            loop.create_task(self._close_deduplicator())
+        except RuntimeError:
+            asyncio.run(self._stop_dispatcher())
+            asyncio.run(self._close_deduplicator())
 
     async def __mark_as_read(self, message_id: str) -> dict:
         """Mark a message as read"""
