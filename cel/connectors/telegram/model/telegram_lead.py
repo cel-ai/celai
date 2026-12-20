@@ -1,7 +1,8 @@
-from cel.gateway.model.conversation_lead import ConversationLead
+from cel.gateway.model.conversation_lead import ConversationLead, register_lead_class
 from cel.gateway.model.conversation_peer import ConversationPeer
 
 
+@register_lead_class
 class TelegramLead(ConversationLead):
 
     def __init__(self, chat_id: str, **kwargs):

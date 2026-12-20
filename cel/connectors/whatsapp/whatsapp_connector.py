@@ -2,10 +2,15 @@
 Unofficial Python wrapper for the WhatsApp Cloud API.
 """
 from __future__ import annotations
+import hashlib
+import hmac
 import json
+import re
+import ssl as ssl_lib
 from typing import Any, BinaryIO, Callable, Dict
 import aiohttp
 from fastapi import APIRouter, BackgroundTasks, Request
+from fastapi.responses import JSONResponse
 from loguru import logger as log
 import aiohttp
 import shortuuid
@@ -66,6 +71,56 @@ def _drop_none(data: dict) -> dict:
     return {key: value for key, value in data.items() if value is not None}
 
 
+SIGNATURE_HEADER = "X-Hub-Signature-256"
+SIGNATURE_PREFIX = "sha256="
+_SIGNATURE_HEX = re.compile(r"[0-9a-fA-F]{64}")
+
+UNSIGNED_WEBHOOK_WARNING = (
+    "WhatsappConnector is running without webhook message signature verification "
+    "(app_secret not set). This is currently a warning but will become a hard failure "
+    "in a future version."
+)
+UNVERIFIED_TLS_WARNING = (
+    "WhatsappConnector is running without TLS certificate verification "
+    "(ssl=False and neither ssl_context nor ca_bundle_path set). This is currently a "
+    "warning but will become a hard failure in a future version."
+)
+
+
+def _resolve_ssl(ssl: bool,
+                 ssl_context: ssl_lib.SSLContext | None,
+                 ca_bundle_path: str | None) -> bool | ssl_lib.SSLContext:
+    """Returns the value to pass to `aiohttp.TCPConnector(ssl=...)`.
+
+    `ssl_context` and `ca_bundle_path` are mutually exclusive; either one
+    enables verification regardless of `ssl`.
+    """
+    if ssl_context is not None and ca_bundle_path:
+        raise ValueError("Pass either ssl_context or ca_bundle_path, not both")
+    if ssl_context is not None:
+        if not isinstance(ssl_context, ssl_lib.SSLContext):
+            raise TypeError("ssl_context must be an instance of ssl.SSLContext")
+        return ssl_context
+    if ca_bundle_path:
+        return ssl_lib.create_default_context(cafile=ca_bundle_path)
+    return bool(ssl)
+
+
+def verify_signature(app_secret: str, raw_body: bytes, header: str | None) -> bool | None:
+    """Checks a Meta `X-Hub-Signature-256` header against the raw request body.
+
+    Returns None when the header is missing or malformed, False when it does
+    not match, and True when it matches.
+    """
+    if not header or not header.startswith(SIGNATURE_PREFIX):
+        return None
+    received = header[len(SIGNATURE_PREFIX):].strip()
+    if not _SIGNATURE_HEX.fullmatch(received):
+        return None
+    expected = hmac.new(app_secret.encode("utf-8"), raw_body, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(expected, received.lower())
+
+
 class WhatsappConnector(BaseConnector):
     def __init__(self, 
                  token: str = None,
@@ -74,7 +129,10 @@ class WhatsappConnector(BaseConnector):
                  endpoint_prefix: str = None,
                  stream_mode: StreamMode = StreamMode.SENTENCE,
                  verify_token: str = None,
-                 ssl: bool = False):
+                 ssl: bool = False,
+                 app_secret: str | None = None,
+                 ssl_context: ssl_lib.SSLContext | None = None,
+                 ca_bundle_path: str | None = None):
         """
         Initialize the Async WhatsApp Cloud API Connector with the Meta Access Token and the Phone Number Id
 
@@ -84,6 +142,13 @@ class WhatsappConnector(BaseConnector):
             - verify_token[str]: The verification token, defaults to a random string
             - webhook_prefix[str]: The prefix for the webhook, defaults to "/whatsapp"
             - stream_mode[StreamMode]: The stream mode for the gateway, defaults to StreamMode.SENTENCE
+            - ssl[bool]: Verify TLS certificates on Cloud API calls, defaults to False.
+              Ignored when ssl_context or ca_bundle_path is set.
+            - app_secret[str]: The Meta App Secret. When set, webhooks without a valid
+              X-Hub-Signature-256 header are rejected.
+            - ssl_context[ssl.SSLContext]: SSL context for Cloud API calls.
+            - ca_bundle_path[str]: CA bundle file used to verify Cloud API certificates.
+              Mutually exclusive with ssl_context.
         """
 
         # Verify the token and phone number id
@@ -100,9 +165,20 @@ class WhatsappConnector(BaseConnector):
         self.endpoint_prefix = endpoint_prefix or "/whatsapp"
         self.stream_mode = stream_mode
         self.verification_handler = nothing
-        self.ssl = ssl
+        self.app_secret = app_secret.strip() if app_secret and app_secret.strip() else None
+        self.ssl = _resolve_ssl(ssl, ssl_context, ca_bundle_path)
         self.paused = False
         log.debug("Whatsapp Connector initialized")
+
+    def security_warnings(self) -> list[dict]:
+        warnings = []
+        if self.app_secret is None:
+            warnings.append({"code": "webhook_signature_unverified",
+                             "message": UNSIGNED_WEBHOOK_WARNING})
+        if self.ssl is False:
+            warnings.append({"code": "tls_unverified",
+                             "message": UNVERIFIED_TLS_WARNING})
+        return warnings
         
         
         
@@ -142,10 +218,21 @@ class WhatsappConnector(BaseConnector):
 
         @router.post("/")
         async def hook(r: Request, background_tasks: BackgroundTasks):
+            # Meta signs the exact raw bytes, so verify before parsing. The
+            # rejection must stay outside the try below, which answers 200.
+            raw_body = await r.body()
+            if self.app_secret is not None:
+                verified = verify_signature(self.app_secret, raw_body, r.headers.get(SIGNATURE_HEADER))
+                if verified is None:
+                    log.warning(f"Rejected Whatsapp webhook: missing or malformed {SIGNATURE_HEADER} header")
+                    return JSONResponse(status_code=401, content={"detail": "Invalid signature"})
+                if not verified:
+                    log.warning(f"Rejected Whatsapp webhook: {SIGNATURE_HEADER} does not match")
+                    return JSONResponse(status_code=403, content={"detail": "Invalid signature"})
             try:
                 # Handle Webhook Subscriptions
                 log.info("Received message from Whatsapp")
-                data = await r.json()
+                data = json.loads(raw_body)
                 log.debug(json.dumps(data, indent=2))
                 display_phone_number = get_display_phone_number(data)
                 if self.allowed_numbers and display_phone_number not in self.allowed_numbers:
@@ -212,6 +299,8 @@ class WhatsappConnector(BaseConnector):
 
     def startup(self, context: MessageGatewayContext):
         log.warning(f"Be sure to setup in Meta Whatsapp Cloud API -> Webhoook this URL: {context.webhook_url}{self.endpoint_prefix}")
+        for warning in self.security_warnings():
+            log.warning(warning["message"])
 
     def shutdown(self, context: MessageGatewayContext):
         pass
