@@ -167,9 +167,10 @@ class MessageGateway:
         
         @health_router.get("/")
         async def health():
+            warnings = self.security_warnings()
+            if warnings:
+                return {"status": "ok", "warnings": warnings}
             return {"status": "ok"}
-        
-        
         
         self.app.include_router(health_router)
         if self.gateway_api_key:
@@ -265,6 +266,21 @@ class MessageGateway:
         log.debug("Shutting down message gateway")
         for connector in self.connectors:
             connector.shutdown(self.get_context())
+
+    def security_warnings(self) -> list[dict]:
+        """Security warnings reported by the registered connectors."""
+        warnings = []
+        for connector in self.connectors:
+            get_warnings = getattr(connector, "security_warnings", None)
+            if not callable(get_warnings):
+                continue
+            try:
+                name = connector.name()
+                for warning in get_warnings() or []:
+                    warnings.append({"connector": name, **warning})
+            except Exception as e:
+                log.error(f"Error reading security warnings from connector: {e}")
+        return warnings
 
     def get_context(self):
         return MessageGatewayContext(router=APIRouter(), webhook_url=self.webhook_url, app=self.app)

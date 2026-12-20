@@ -58,6 +58,11 @@ class BaseConnector(metaclass=ConnectorsRegistry):
     def set_gateway(self, gateway):
         raise NotImplementedError
 
+    def security_warnings(self) -> list[dict]:
+        """Insecure settings the connector runs with, each as {"code", "message"}.
+        Reported by the gateway health check."""
+        return []
+
     async def send_text_message(self, lead, text: str, metadata: dict = {}, is_partial: bool = True):
         raise NotImplementedError
     

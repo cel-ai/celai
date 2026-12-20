@@ -1,8 +1,9 @@
 import time
-from cel.gateway.model.conversation_lead import ConversationLead
+from cel.gateway.model.conversation_lead import ConversationLead, register_lead_class
 from cel.gateway.model.conversation_peer import ConversationPeer
 
 
+@register_lead_class
 class VAPILead(ConversationLead):
     """ VAPILead class """
 
