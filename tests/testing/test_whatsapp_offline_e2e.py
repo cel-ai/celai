@@ -86,8 +86,8 @@ async def test_inbound_image_media_is_fetched_from_the_fake(graph, replica, tmp_
     assert lookup.media_id == fixture.media_id
     assert lookup.authorization == f"Bearer {ACCESS_TOKEN}"
 
-    path = download_media(attachment.file_url, attachment.mimeType, ACCESS_TOKEN,
-                          file_path=str(tmp_path / "inbound"))
+    path = await download_media(attachment.file_url, attachment.mimeType, ACCESS_TOKEN,
+                                 file_path=str(tmp_path / "inbound"))
     assert open(path, "rb").read() == fixture.content
 
 

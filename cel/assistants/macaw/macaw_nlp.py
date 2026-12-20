@@ -402,7 +402,7 @@ async def blend_message(ctx: MacawNlpInferenceContext, message: str, history_len
         HumanMessage(prompt_message)
     ]
 
-    res = llm.invoke(messages)    
+    res = await llm.ainvoke(messages)
 
     return res.content
 
