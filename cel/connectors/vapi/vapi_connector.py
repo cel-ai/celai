@@ -32,7 +32,13 @@ from cel.gateway.model.message_gateway_context import MessageGatewayContext
 from cel.gateway.model.outgoing import OutgoingMessage
 
 
-
+UNAUTHENTICATED_DEPRECATED_WARNING = (
+    "VAPIConnector has no authentication on POST /vapi/chat/completions: anyone who can "
+    "reach the endpoint can abuse the LLM and its tools (generating costs), impersonate "
+    "sessions, and exfiltrate conversation context via the stream. "
+    "VAPIConnector is also unmaintained: it has not been updated in over a year and "
+    "probably does not work. Do not expose it publicly."
+)
 
 
 class VAPIConnector(BaseConnector):
@@ -45,6 +51,11 @@ class VAPIConnector(BaseConnector):
         self.router = APIRouter(prefix=self.prefix)
         # generate shortuuid for security token
         self.__create_routes(self.router)
+        log.warning(UNAUTHENTICATED_DEPRECATED_WARNING)
+
+    def security_warnings(self) -> list[dict]:
+        return [{"code": "unauthenticated_unmaintained",
+                 "message": UNAUTHENTICATED_DEPRECATED_WARNING}]
     
 
     
@@ -144,6 +155,8 @@ class VAPIConnector(BaseConnector):
         log.debug("Be sure to setup this url in the VAPI Assistant, \
             go to Assistant Settings -> Model and select Custom LLM.\
             Then set the url in the Custom LLM URL field")
+        for warning in self.security_warnings():
+            log.warning(warning["message"])
         
 
     
