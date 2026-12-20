@@ -108,10 +108,11 @@ def test_missing_bearer_token_is_401(graph):
 
 # Media ----------------------------------------------------------------------
 
-def test_media_lookup_and_download_are_served_offline(graph, tmp_path):
+@pytest.mark.asyncio
+async def test_media_lookup_and_download_are_served_offline(graph, tmp_path):
     fixture = graph.add_media(b"\x89PNG fixture", "image/png", media_id="987654321")
 
-    url = query_media_url(fixture.media_id, ACCESS_TOKEN, base_url=graph.base_url)
+    url = await query_media_url(fixture.media_id, ACCESS_TOKEN, base_url=graph.base_url)
     assert url == graph.media_download_url("987654321")
 
     info = httpx.get(f"{graph.base_url}/987654321", headers=AUTH).json()
@@ -119,23 +120,25 @@ def test_media_lookup_and_download_are_served_offline(graph, tmp_path):
                     "sha256": fixture.sha256_hex, "file_size": len(b"\x89PNG fixture"),
                     "id": "987654321"}
 
-    path = download_media(url, "image/png", ACCESS_TOKEN, file_path=str(tmp_path / "media"))
+    path = await download_media(url, "image/png", ACCESS_TOKEN, file_path=str(tmp_path / "media"))
     assert path.endswith("media.png")
     assert open(path, "rb").read() == b"\x89PNG fixture"
     assert [c.route for c in graph.calls] == [ROUTE_MEDIA_INFO, ROUTE_MEDIA_INFO, ROUTE_MEDIA_DOWNLOAD]
 
 
-def test_unknown_media_is_404(graph):
-    assert query_media_url("missing", ACCESS_TOKEN, base_url=graph.base_url) is None
+@pytest.mark.asyncio
+async def test_unknown_media_is_404(graph):
+    assert await query_media_url("missing", ACCESS_TOKEN, base_url=graph.base_url) is None
     response = httpx.get(graph.media_download_url("missing"), headers=AUTH)
     assert response.status_code == 404
 
 
-def test_media_upload_and_delete(graph, tmp_path):
+@pytest.mark.asyncio
+async def test_media_upload_and_delete(graph, tmp_path):
     source = tmp_path / "receipt.pdf"
     source.write_bytes(b"%PDF-1.4 test")
 
-    uploaded = upload_media(str(source), ACCESS_TOKEN, "123", base_url=graph.base_url)
+    uploaded = await upload_media(str(source), ACCESS_TOKEN, "123", base_url=graph.base_url)
     media_id = uploaded["id"]
     fixture = graph.media[media_id]
     assert fixture.content == b"%PDF-1.4 test"
@@ -144,7 +147,7 @@ def test_media_upload_and_delete(graph, tmp_path):
     [call] = graph.calls_for(ROUTE_MEDIA_UPLOAD)
     assert call.payload["messaging_product"]["content"] == b"whatsapp"
 
-    assert delete_media(media_id, ACCESS_TOKEN, base_url=graph.base_url) == {"success": True}
+    assert await delete_media(media_id, ACCESS_TOKEN, base_url=graph.base_url) == {"success": True}
     assert media_id not in graph.media
 
 

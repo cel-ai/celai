@@ -2,17 +2,17 @@
 Unofficial Python wrapper for the WhatsApp Cloud API.
 """
 from __future__ import annotations
+import asyncio
 import hashlib
 import hmac
 import json
 import re
 import ssl as ssl_lib
-from typing import Any, BinaryIO, Callable, Dict
+from typing import Any, BinaryIO, Callable, Dict, Optional
 import aiohttp
 from fastapi import APIRouter, BackgroundTasks, Request
 from fastapi.responses import JSONResponse
 from loguru import logger as log
-import aiohttp
 import shortuuid
 from cel.connectors.telegram.telegram_connector import hash_token
 from cel.connectors.whatsapp.components.list_item import ListItem
@@ -41,6 +41,9 @@ from .dispatcher import (
     BackgroundTasksDispatcher,
     RedisStreamDispatcher,
 )
+
+
+DEFAULT_SESSION_TIMEOUT = aiohttp.ClientTimeout(total=30, connect=10)
 
 
 
@@ -192,7 +195,35 @@ class WhatsappConnector(BaseConnector):
         self.ssl = _resolve_ssl(ssl, ssl_context, ca_bundle_path)
         self.deduplicator = deduplicator or NoOpDeduplicator()
         self.dispatcher = dispatcher
+        self._session: Optional[aiohttp.ClientSession] = None
+        self._session_lock = asyncio.Lock()
         log.debug("Whatsapp Connector initialized")
+
+    async def _get_session(self) -> aiohttp.ClientSession:
+        """Get the pooled HTTP session, creating it lazily if needed.
+
+        Thread-safe lazy initialization ensures that if an outbound method is
+        called before startup() runs, a session is still available.
+        """
+        if self._session is not None and not self._session.closed:
+            return self._session
+        async with self._session_lock:
+            if self._session is None or self._session.closed:
+                connector = aiohttp.TCPConnector(ssl=self.ssl)
+                self._session = aiohttp.ClientSession(
+                    connector=connector,
+                    timeout=DEFAULT_SESSION_TIMEOUT
+                )
+                log.debug("WhatsappConnector: created pooled HTTP session (lazy)")
+            return self._session
+
+    async def _close_session(self) -> None:
+        """Close the pooled HTTP session cleanly."""
+        async with self._session_lock:
+            if self._session is not None and not self._session.closed:
+                await self._session.close()
+                log.debug("WhatsappConnector: closed pooled HTTP session")
+            self._session = None
 
     def security_warnings(self) -> list[dict]:
         warnings = []
@@ -350,27 +381,39 @@ class WhatsappConnector(BaseConnector):
         if self.deduplicator is not None and hasattr(self.deduplicator, 'close'):
             await self.deduplicator.close()
 
+    async def _create_session(self) -> None:
+        """Create the pooled HTTP session proactively in startup."""
+        async with self._session_lock:
+            if self._session is None or self._session.closed:
+                connector = aiohttp.TCPConnector(ssl=self.ssl)
+                self._session = aiohttp.ClientSession(
+                    connector=connector,
+                    timeout=DEFAULT_SESSION_TIMEOUT
+                )
+                log.debug("WhatsappConnector: created pooled HTTP session in startup")
+
     def startup(self, context: MessageGatewayContext):
         log.warning(f"Be sure to setup in Meta Whatsapp Cloud API -> Webhoook this URL: {context.webhook_url}{self.endpoint_prefix}")
         for warning in self.security_warnings():
             log.warning(warning["message"])
-        # Start dispatcher in background if needed
-        import asyncio
         try:
             loop = asyncio.get_running_loop()
+            loop.create_task(self._create_session())
             loop.create_task(self._start_dispatcher())
         except RuntimeError:
+            asyncio.run(self._create_session())
             asyncio.run(self._start_dispatcher())
 
     def shutdown(self, context: MessageGatewayContext):
-        import asyncio
         try:
             loop = asyncio.get_running_loop()
             loop.create_task(self._stop_dispatcher())
             loop.create_task(self._close_deduplicator())
+            loop.create_task(self._close_session())
         except RuntimeError:
             asyncio.run(self._stop_dispatcher())
             asyncio.run(self._close_deduplicator())
+            asyncio.run(self._close_session())
 
     async def __mark_as_read(self, message_id: str) -> dict:
         """Mark a message as read"""
@@ -383,16 +426,16 @@ class WhatsappConnector(BaseConnector):
           "typing_indicator": { "type": "text" }
         }
 
-        async with aiohttp.ClientSession(connector=aiohttp.TCPConnector(ssl=self.ssl)) as session:
-            async with session.post(f"{self.url}", 
-                                    headers=build_headers(self.token), 
-                                    json=payload) as response:
-                if response.status == 200:
-                    log.info(await response.json())
-                    return await response.json()
-                else:
-                    log.error(await response.json())
-                    return await response.json()              
+        session = await self._get_session()
+        async with session.post(f"{self.url}",
+                                headers=build_headers(self.token),
+                                json=payload) as response:
+            if response.status == 200:
+                log.info(await response.json())
+                return await response.json()
+            else:
+                log.error(await response.json())
+                return await response.json()              
         
 
     async def send_text_message(self, 
@@ -429,12 +472,12 @@ class WhatsappConnector(BaseConnector):
         headers = build_headers(self.token)
         log.info(f"Sending message to {dest_label}")
         
-        async with aiohttp.ClientSession(connector=aiohttp.TCPConnector(ssl=self.ssl)) as session:
-            async with session.post(f"{self.url}", headers=headers, json=data) as r:
-                if r.status == 200:
-                    log.info(f"Message sent to {dest_label}")
-                else:
-                    log.error(await r.json())
+        session = await self._get_session()
+        async with session.post(f"{self.url}", headers=headers, json=data) as r:
+            if r.status == 200:
+                log.info(f"Message sent to {dest_label}")
+            else:
+                log.error(await r.json())
 
     async def send_select_message(self, 
                                   lead: WhatsappLead, 
@@ -710,12 +753,12 @@ class WhatsappConnector(BaseConnector):
             "reaction": {"message_id": message_id, "emoji": emoji},
             **lead.destination_fields(),
         }
-        async with aiohttp.ClientSession(connector=aiohttp.TCPConnector(ssl=self.ssl)) as session:
-            async with session.post(f"{self.url}", headers=build_headers(self.token), json=data) as r:
-                if r.status == 200:
-                    log.debug(f"Reaction {emoji!r} sent to {dest_label}")
-                else:
-                    log.error(await r.json())
+        session = await self._get_session()
+        async with session.post(f"{self.url}", headers=build_headers(self.token), json=data) as r:
+            if r.status == 200:
+                log.debug(f"Reaction {emoji!r} sent to {dest_label}")
+            else:
+                log.error(await r.json())
 
 
     async def _send_link(self, 
@@ -784,12 +827,12 @@ class WhatsappConnector(BaseConnector):
         
         log.debug(f"Sending buttons to {dest_label}")
         headers = build_headers(self.token)
-        async with aiohttp.ClientSession(connector=aiohttp.TCPConnector(ssl=self.ssl)) as session:
-            async with session.post(f"{self.url}", headers=headers, json=data) as r:
-                if r.status == 200:
-                    log.debug(f"Message sent to {dest_label}")
-                else:
-                    log.error(await r.json())     
+        session = await self._get_session()
+        async with session.post(f"{self.url}", headers=headers, json=data) as r:
+            if r.status == 200:
+                log.debug(f"Message sent to {dest_label}")
+            else:
+                log.error(await r.json())     
                     
     async def _send_select(
         self, 
@@ -815,13 +858,12 @@ class WhatsappConnector(BaseConnector):
             **destination,
         }
         headers = build_headers(self.token)
-        async with aiohttp.ClientSession(connector=aiohttp.TCPConnector(ssl=self.ssl)) as session:
-            async with session.post(f"{self.url}", headers=headers, json=data) as r:
-                if r.status == 200:
-                    log.debug(f"Message sent to {dest_label}")
-                else:
-                    log.error(await r.json())                       
-                       
+        session = await self._get_session()
+        async with session.post(f"{self.url}", headers=headers, json=data) as r:
+            if r.status == 200:
+                log.debug(f"Message sent to {dest_label}")
+            else:
+                log.error(await r.json())
 
     async def _send_reply_button(
         self, 
@@ -850,13 +892,13 @@ class WhatsappConnector(BaseConnector):
             **destination,
         }
         headers = build_headers(self.token)
-        async with aiohttp.ClientSession(connector=aiohttp.TCPConnector(ssl=self.ssl)) as session:
-            async with session.post(f"{self.url}", headers=headers, json=data) as r:
-                if r.status == 200:
-                    log.debug(f"Message sent to {dest_label}")
-                else:
-                    log.error(await r.json())     
-                    
+        session = await self._get_session()
+        async with session.post(f"{self.url}", headers=headers, json=data) as r:
+            if r.status == 200:
+                log.debug(f"Message sent to {dest_label}")
+            else:
+                log.error(await r.json())
+
     async def _send_cta_url(
         self, cta_url: Dict[Any, Any], 
         destination: dict
@@ -880,14 +922,12 @@ class WhatsappConnector(BaseConnector):
             **destination,
         }
         headers = build_headers(self.token)
-        async with aiohttp.ClientSession(connector=aiohttp.TCPConnector(ssl=self.ssl)) as session:
-            async with session.post(f"{self.url}", headers=headers, json=data) as r:
-                if r.status == 200:
-                    log.debug(f"Message sent to {dest_label}")
-                else:
-                    log.error(await r.json())     
-
-
+        session = await self._get_session()
+        async with session.post(f"{self.url}", headers=headers, json=data) as r:
+            if r.status == 200:
+                log.debug(f"Message sent to {dest_label}")
+            else:
+                log.error(await r.json())
 
     async def send_document_message(self, lead, content: str | bytes | BinaryIO, 
                                     filename:str, caption:str = None, metadata: dict = {}, is_partial: bool = True):

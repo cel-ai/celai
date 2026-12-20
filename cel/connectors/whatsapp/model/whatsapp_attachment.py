@@ -142,7 +142,7 @@ class WhatsappAttachment(FileAttachment):
         mime_type = image.get('mime_type', 'image/jpeg')
         file_id = image.get('id')
         sha256 = image.get('sha256')
-        file_url = query_media_url(file_id, token, base_url=base_url)
+        file_url = await query_media_url(file_id, token, base_url=base_url)
         metadata = {
             'sha256': sha256,
             'file_id': file_id,
