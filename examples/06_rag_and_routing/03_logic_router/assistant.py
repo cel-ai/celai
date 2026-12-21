@@ -17,6 +17,10 @@ What you learn:
 - Building each agent in its own module (onboarding_agent.py,
   balance_agent.py).
 
+The next examples pick the agent with an LLM (04_agentic_router.py), let the
+agents hand off to each other (05_sticky_handoff.py), and chain strategies
+(06_cascade_router.py).
+
 Requires:
 - OPENAI_API_KEY
 

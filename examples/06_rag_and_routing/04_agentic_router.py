@@ -17,7 +17,8 @@ What you learn:
 
 Compared with logic routing (03_logic_router), routing costs one more LLM call
 per message and is not deterministic. Prefer LogicRoutingStrategy when a rule
-can decide, and chain both with CascadeRoutingStrategy when you need both.
+can decide, and chain both with CascadeRoutingStrategy when you need both
+(06_cascade_router.py).
 
 Requires:
 - OPENAI_API_KEY
