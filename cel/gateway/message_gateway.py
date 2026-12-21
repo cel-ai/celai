@@ -2,7 +2,7 @@ import asyncio
 import hmac
 import inspect
 import warnings
-from typing import Callable
+from typing import Callable, Sequence
 from langsmith import tracing_context
 from loguru import logger as log
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request, Response
@@ -24,7 +24,13 @@ from cel.gateway.session_lock import (
     SessionLockTimeoutError,
     build_session_lock_key,
 )
+from cel.message_enhancers.base_message_enhancer import BaseMessageEnhancer, enhancer_name
 from cel.message_enhancers.default_message_enhancer import DefaultMessageEnhancer
+from cel.message_enhancers.message_enhancer_pipeline import (
+    MessageEnhancerPipeline,
+    MessageEnhancerSpec,
+    MessageEnhancerStage,
+)
 
 
 DEFAULT_CHARS_SLEEP_TIME_RATIO = 25
@@ -38,10 +44,25 @@ def _warn_singleton_deprecated(what: str, stacklevel: int = 3):
         "The MessageGateway singleton is process-global state: it breaks with several gateways "
         "in one process and hides dependencies that must be explicit to scale horizontally. "
         "Keep a reference to the gateway you created instead (connectors expose it as "
-        "connector.gateway).",
+        "        connector.gateway).",
         DeprecationWarning,
         stacklevel=stacklevel,
     )
+
+
+def _resolve_message_enhancer(message_enhancer: MessageEnhancerSpec | None):
+    if message_enhancer is None:
+        return DefaultMessageEnhancer()
+    if isinstance(message_enhancer, BaseMessageEnhancer):
+        return message_enhancer
+    if isinstance(message_enhancer, Sequence) and not isinstance(message_enhancer, (str, bytes)):
+        return MessageEnhancerPipeline(message_enhancer)
+    if not callable(message_enhancer):
+        raise TypeError(
+            "message_enhancer must be None, a message enhancer, a MessageEnhancerPipeline "
+            f"or a sequence of message enhancers, got {type(message_enhancer).__name__}"
+        )
+    return message_enhancer
 
 
 class _MessageGatewayMeta(type):
@@ -113,8 +134,11 @@ class MessageGateway(metaclass=_MessageGatewayMeta):
         - middlewares (list[Callable[[Message, BaseConnector], bool]], optional): A list of middlewares to
         process messages before they are sent to the assistant. Defaults to None.
         
-        - message_enhancer (Callable[[ConversationLead, str, bool], OutgoingMessage], optional): A function
-        that enhances the outgoing message before it is sent to the connector. Defaults to None.
+        - message_enhancer (optional): Turns each genAI text into the OutgoingMessage sent to the
+        connector. Accepts an async callable ``(lead, text, is_partial) -> OutgoingMessage``, a
+        BaseMessageEnhancer, a MessageEnhancerPipeline, or a list of enhancers (wrapped in a
+        MessageEnhancerPipeline and run in order). Defaults to None (DefaultMessageEnhancer).
+        More enhancers can be appended later with register_enhancer().
         
         - gateway_api_key (str, optional): An API key for securing the gateway admin routes. If set, the
         gateway will require the API key to be sent in the header of every request to /gateway/* and
@@ -173,7 +197,7 @@ class MessageGateway(metaclass=_MessageGatewayMeta):
                  delivery_rate_control: bool = False,
                  delivery_rate_control_ratio: int = DEFAULT_CHARS_SLEEP_TIME_RATIO,
                  middlewares: list[Callable[[Message, BaseConnector], bool]] = None,
-                 message_enhancer: Callable[[ConversationLead, str, bool], OutgoingMessage] = None,
+                 message_enhancer: MessageEnhancerSpec = None,
                  gateway_api_key: str = None,
                  gateway_api_key_header: str = "x-api-key",
                  auto_voice_response: bool = False,
@@ -249,7 +273,7 @@ class MessageGateway(metaclass=_MessageGatewayMeta):
         self.delivery_rate_control = delivery_rate_control
         self.delivery_rate_control_ratio = delivery_rate_control_ratio
         self.middlewares = middlewares or []
-        self.message_enhancer = message_enhancer or DefaultMessageEnhancer()
+        self.message_enhancer = _resolve_message_enhancer(message_enhancer)
         self.auto_voice_response = auto_voice_response
         assert session_lock is None or isinstance(session_lock, BaseSessionLockProvider),\
             "session_lock must be an instance of BaseSessionLockProvider"
@@ -278,6 +302,22 @@ class MessageGateway(metaclass=_MessageGatewayMeta):
                 self.app.include_router(router)
             except Exception as e:
                 log.error(f"Error setting up middleware: {e}")
+
+    def register_enhancer(self, enhancer: MessageEnhancerStage) -> MessageEnhancerPipeline:
+        """Append an enhancer stage, run after the enhancers already configured.
+
+        The gateway enhancer becomes a MessageEnhancerPipeline if it was not one already.
+        A DefaultMessageEnhancer is dropped rather than kept as the first stage, since the
+        pipeline starts from the same plain text message. Returns the pipeline."""
+        current = self.message_enhancer
+        if isinstance(current, MessageEnhancerPipeline):
+            current.add(enhancer)
+        elif type(current) is DefaultMessageEnhancer:
+            self.message_enhancer = MessageEnhancerPipeline([enhancer])
+        else:
+            self.message_enhancer = MessageEnhancerPipeline([current, enhancer])
+        log.debug(f"Message enhancer {enhancer_name(enhancer)} registered")
+        return self.message_enhancer
         
         
         
