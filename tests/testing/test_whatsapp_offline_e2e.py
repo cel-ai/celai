@@ -47,6 +47,7 @@ async def test_signed_text_webhook_round_trip(graph, replica):
     receipt, reply = graph.message_calls
     assert receipt.kind == "mark_as_read"
     assert receipt.payload["message_id"] == wamid
+    assert receipt.payload["typing_indicator"] == {"type": "text"}
     assert reply.kind == "text"
     assert reply.text == "Echo: hola"
     assert reply.recipient == DEFAULT_WA_ID

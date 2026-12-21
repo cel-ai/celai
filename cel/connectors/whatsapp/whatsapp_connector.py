@@ -44,6 +44,11 @@ from .dispatcher import (
 
 
 DEFAULT_SESSION_TIMEOUT = aiohttp.ClientTimeout(total=30, connect=10)
+# Read receipts and typing indicators run inline before a turn, so a slow
+# Cloud API must not hold the reply for the full session timeout.
+READ_STATUS_TIMEOUT = aiohttp.ClientTimeout(total=10, connect=5)
+# Meta hides the typing indicator after ~25 seconds.
+DEFAULT_TYPING_REFRESH_INTERVAL = 20.0
 
 
 
@@ -148,7 +153,9 @@ class WhatsappConnector(BaseConnector):
                  ca_bundle_path: str | None = None,
                  deduplicator: MessageDeduplicator | None = None,
                  dispatcher: TaskDispatcher | None = None,
-                 base_url: str | None = None):
+                 base_url: str | None = None,
+                 enable_typing_indicator: bool = True,
+                 typing_refresh_interval: float = DEFAULT_TYPING_REFRESH_INTERVAL):
         """
         Initialize the Async WhatsApp Cloud API Connector with the Meta Access Token and the Phone Number Id
 
@@ -175,12 +182,20 @@ class WhatsappConnector(BaseConnector):
             - base_url[str]: Graph API base URL including the version, e.g.
               "https://graph.facebook.com/v25.0". Defaults to Meta's Graph API.
               Point it at a local fake (see cel.testing) to run offline.
+            - enable_typing_indicator[bool]: Show the WhatsApp typing indicator while an
+              incoming message is processed, defaults to True. When False, incoming
+              messages are only marked as read.
+            - typing_refresh_interval[float]: Seconds between typing indicator refreshes
+              while processing, defaults to 20.0. Meta hides the indicator after ~25
+              seconds. Must be > 0 when enable_typing_indicator is True.
         """
 
         # Verify the token and phone number id
         assert token is not None, "Token not provided"
         assert phone_number_id is not None, "Phone number id not provided"
         # assert verify_token is not None, "Verify token not provided"
+        if enable_typing_indicator and not typing_refresh_interval > 0:
+            raise ValueError("typing_refresh_interval must be > 0 when enable_typing_indicator is True")
 
         self.token = token
         self.phone_number_id = phone_number_id
@@ -195,6 +210,8 @@ class WhatsappConnector(BaseConnector):
         self.ssl = _resolve_ssl(ssl, ssl_context, ca_bundle_path)
         self.deduplicator = deduplicator or NoOpDeduplicator()
         self.dispatcher = dispatcher
+        self.enable_typing_indicator = bool(enable_typing_indicator)
+        self.typing_refresh_interval = float(typing_refresh_interval)
         self._session: Optional[aiohttp.ClientSession] = None
         self._session_lock = asyncio.Lock()
         log.debug("Whatsapp Connector initialized")
@@ -336,10 +353,17 @@ class WhatsappConnector(BaseConnector):
                     connector=self,
                     session=session,
                 )
-                await self.__mark_as_read(msg.id)
+                if msg.id:
+                    await self.__mark_as_read(msg.id)
+                else:
+                    log.debug("Incoming WhatsApp message has no wamid; skipping read receipt and typing indicator")
                 if self.gateway:
-                    async for m in self.gateway.process_message(msg, mode=self.stream_mode):
-                        pass
+                    typing_task = self._start_typing_refresh(msg.id)
+                    try:
+                        async for m in self.gateway.process_message(msg, mode=self.stream_mode):
+                            pass
+                    finally:
+                        await self._stop_typing_refresh(typing_task)
 
     def on_verification(self, handler: callable):
         """
@@ -423,28 +447,79 @@ class WhatsappConnector(BaseConnector):
         await self._close_session()
         log.info("WhatsappConnector shutdown: complete")
 
-    async def __mark_as_read(self, message_id: str) -> dict:
-        """Mark a message as read"""
+    async def __mark_as_read(self, message_id: str) -> bool:
+        """Mark a message as read, showing the typing indicator when it is enabled."""
         assert message_id is not None, "Message ID not provided"
-        
-        payload = {
-          "messaging_product": "whatsapp",
-          "status": "read",
-          "message_id": message_id,
-          "typing_indicator": { "type": "text" }
-        }
+        if self.enable_typing_indicator:
+            return await self.send_typing_indicator(message_id)
+        return await self._post_read_status(message_id, typing_indicator=False)
 
-        session = await self._get_session()
-        async with session.post(f"{self.url}",
-                                headers=build_headers(self.token),
-                                json=payload) as response:
-            if response.status == 200:
-                log.info(await response.json())
-                return await response.json()
-            else:
-                log.error(await response.json())
-                return await response.json()              
-        
+    async def send_typing_indicator(self, message_id: str) -> bool:
+        """Show the typing indicator in the chat of an incoming message.
+
+        The Cloud API ties the indicator to the incoming message, so this also
+        marks it as read. Meta hides the indicator when a reply is sent or after
+        ~25 seconds. Best effort: failures are logged, never raised.
+
+        Args:
+            - message_id[str]: wamid of the incoming message
+
+        Returns:
+            True when the Cloud API accepted the request.
+        """
+        if not message_id:
+            log.debug("Skipping WhatsApp typing indicator: no message_id")
+            return False
+        return await self._post_read_status(message_id, typing_indicator=True)
+
+    async def _post_read_status(self, message_id: str, typing_indicator: bool) -> bool:
+        payload = {
+            "messaging_product": "whatsapp",
+            "status": "read",
+            "message_id": message_id,
+        }
+        if typing_indicator:
+            payload["typing_indicator"] = {"type": "text"}
+        action = "typing indicator" if typing_indicator else "read receipt"
+        try:
+            session = await self._get_session()
+            async with session.post(self.url,
+                                    headers=build_headers(self.token),
+                                    json=payload,
+                                    timeout=READ_STATUS_TIMEOUT) as response:
+                if response.status == 200:
+                    log.debug(f"WhatsApp {action} sent")
+                    return True
+                log.warning(f"WhatsApp {action} rejected by Cloud API: HTTP {response.status}")
+                return False
+        except Exception as e:
+            # Only the exception type: messages can carry request details.
+            log.warning(f"WhatsApp {action} failed: {type(e).__name__}")
+            return False
+
+    def _start_typing_refresh(self, message_id: str | None) -> asyncio.Task | None:
+        if not (self.enable_typing_indicator and message_id):
+            return None
+        return asyncio.create_task(self._typing_refresh_loop(message_id))
+
+    async def _typing_refresh_loop(self, message_id: str) -> None:
+        while True:
+            await asyncio.sleep(self.typing_refresh_interval)
+            await self.send_typing_indicator(message_id)
+
+    @staticmethod
+    async def _stop_typing_refresh(task: asyncio.Task | None) -> None:
+        if task is None:
+            return
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            # Swallow only the refresh task's own cancellation, not one aimed at the caller.
+            current = asyncio.current_task()
+            if current is not None and current.cancelling():
+                raise
+
 
     async def send_text_message(self, 
                                 lead: WhatsappLead, 
@@ -663,15 +738,15 @@ class WhatsappConnector(BaseConnector):
         )
          
     async def send_typing_action(self, lead):
-        """Send typing action to the lead. This will show the typing action in the chat.
-        
+        """No-op. The Cloud API typing indicator needs the wamid of an incoming
+        message, which a lead does not carry. The connector already shows and
+        refreshes it while a message is processed (see enable_typing_indicator);
+        call send_typing_indicator(message_id) to show it explicitly.
+
         Args:
-            - lead[TelegramLead]: The lead to send the typing action
-        """    
+            - lead[WhatsappLead]: The lead to send the typing action
+        """
         assert isinstance(lead, WhatsappLead), "lead must be instance of WhatsappLead"
-        # do nothing, there is no typing action in whatsapp cloud api
-        log.warning(f"Whatsapp typing action not currently supported by Cloud API")
-        pass
     
     
     async def send_message(self, message: OutgoingMessage):
