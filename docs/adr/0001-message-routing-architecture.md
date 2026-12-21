@@ -85,6 +85,12 @@ class RoutingContext:
     state: dict
     history: list
     assistants: list[BaseAssistant]
+    
+    # Stateful routing context
+    active_agent: BaseAssistant | None = None   # Currently assigned agent
+    flow_lock: str | None = None                # e.g., "payment_confirmation"
+    last_turn_at: datetime | None = None        # For session timeout detection
+    context_window: list[dict] | None = None    # Compact rolling window (last 2-4 turns)
 
 @dataclass
 class RouteDecision:
@@ -122,8 +128,192 @@ Under this uniform contract, support multiple routing strategies:
 | `DecisionModelRoutingStrategy` | Fast, non-generative typed decision models (e.g., TypeSafe AI's Jev via `choice` + `score`). Returns confidence threshold; falls back to default or human escalation on low confidence. |
 | `LLMIntentRoutingStrategy` | Async-only, uses assistant descriptions, structured output. Replaces fragile `AgenticRouter` with proper async LLM calls and output normalization. |
 | `StickyAgentStrategy` | Optional stateful strategy that keeps routing to the same assistant until explicit handoff. Cleanly implements PR #90's intent without breaking streaming. |
+| `CascadeRoutingStrategy` | Ordered chain of strategies where each tier can return a decision or abstain to fall through to the next. See below. |
 
-#### 4. Migration Path
+#### 4. Cascade of Strategies (`CascadeRoutingStrategy`)
+
+Production routing rarely fits a single strategy. A `CascadeRoutingStrategy` chains multiple strategies in priority order, where each tier can either return a `RouteDecision` or abstain (`None`) to fall through to the next:
+
+```python
+@dataclass
+class CascadeRoutingStrategy:
+    """Ordered chain of strategies with fall-through semantics."""
+    tiers: list[RoutingStrategy]
+    
+    async def select(self, ctx: RoutingContext) -> RouteDecision:
+        for strategy in self.tiers:
+            decision = await strategy.select(ctx)
+            if decision is not None:
+                return decision
+        raise NoRouteError("All tiers abstained")
+```
+
+**Recommended Tier Order:**
+
+| Tier | Strategy | Purpose |
+|------|----------|---------|
+| 1 | `LogicRoutingStrategy` | **Hard deterministic rules.** Auth/onboarding state gates, human takeover flag, locked transactional flow (e.g., mid-payment confirmation). These never abstain when their condition matches. |
+| 2 | `DecisionModelRoutingStrategy` | **Fast stateful/sticky routing.** Uses typed decision models (e.g., TypeSafe Jev) with `choice` + `score`. Abstains on low confidence below `switch_threshold`. |
+| 3 | Fallback | **Default behavior.** Stay on `active_agent`, invoke `LLMIntentRoutingStrategy`, or escalate to human on high frustration score. Always returns a decision. |
+
+This cascade ensures:
+- Deterministic overrides (human takeover, auth gates) always win.
+- ML-based routing only fires when deterministic rules don't apply.
+- A guaranteed fallback prevents routing failures.
+
+#### 5. Context Window, Short-Turn Ambiguity & Hysteresis
+
+##### The "200" Problem
+
+Stateless single-message routing fails catastrophically on short, context-dependent replies. Consider:
+
+1. **Agent A (Payments):** "How much do you want to pay?"
+2. **User:** "200"
+
+A stateless router seeing only `"200"` has no signal—it could be a payment amount, an error code, a balance inquiry, or nonsense. The current `AgenticRouter` passes only recent history text to the LLM, but:
+- History alone doesn't encode which agent asked the question.
+- The LLM may switch agents mid-transaction, losing the payment flow.
+- Short replies like `"yes"`, `"no"`, `"ok"`, or `"that one"` are maximally ambiguous.
+
+##### Solution: Enriched `RoutingContext`
+
+Extend `RoutingContext` to carry stateful routing metadata:
+
+```python
+@dataclass
+class RoutingContext:
+    """Normalized input for routing decisions."""
+    lead: ConversationLead
+    text: str                      # Always a normalized string
+    raw_message: Message | None    # Original Message reference
+    state: dict
+    history: list
+    assistants: list[BaseAssistant]
+    
+    # Stateful routing context (new)
+    active_agent: BaseAssistant | None = None   # Currently assigned agent
+    flow_lock: str | None = None                # e.g., "payment_confirmation"
+    last_turn_at: datetime | None = None        # For session timeout detection
+    context_window: list[dict] | None = None    # Compact rolling window (see below)
+```
+
+The `RouterAssistant` persists `active_agent`, `flow_lock`, and `last_turn_at` in the session state store, and builds `context_window` from recent history before invoking the strategy.
+
+##### Context Window Construction
+
+Never pass the raw isolated message to routing. Instead, build a compact rolling context window:
+
+```python
+def build_context_window(history: list, state: dict, n_turns: int = 3) -> list[dict]:
+    """Extract last N turns + active_agent + relevant state keys."""
+    recent = history[-n_turns * 2:]  # 2 messages per turn (user + assistant)
+    return [
+        {"role": msg.role, "text": msg.content[:200], "agent": msg.metadata.get("agent")}
+        for msg in recent
+    ] + [{"active_agent": state.get("active_agent"), "flow_lock": state.get("flow_lock")}]
+```
+
+This window (2–4 turns) gives strategies enough context to understand `"200"` as a continuation of the payment flow, without the cost of passing full history.
+
+##### Hysteresis / Stickiness
+
+**Default behavior:** Stay on `active_agent`. Switching to another agent requires crossing a higher confidence threshold or an explicit handoff signal.
+
+```python
+@dataclass
+class DecisionModelRoutingStrategy:
+    """Fast typed decision model with hysteresis."""
+    model: JevClient  # TypeSafe Jev or similar
+    switch_threshold: float = 0.80  # Must exceed this to switch agents
+    
+    async def select(self, ctx: RoutingContext) -> RouteDecision | None:
+        # Run parallel typed questions in one Jev call
+        result = await self.model.ask({
+            "is_continuation": {"type": "noul"},           # Is this a continuation of active flow?
+            "target_agent": {"type": "choice", "options": [a.name for a in ctx.assistants]},
+            "frustration": {"type": "score", "range": [0, 1]},
+        }, context=ctx.context_window)
+        
+        # High frustration → escalate
+        if result.frustration > 0.7:
+            return RouteDecision(
+                assistant=self.human_escalation_handler,
+                confidence=result.frustration,
+                reason="high_frustration",
+                signals={"frustration": result.frustration}
+            )
+        
+        # Continuation of current flow → stay on active_agent
+        if result.is_continuation and ctx.active_agent:
+            return RouteDecision(
+                assistant=ctx.active_agent,
+                confidence=0.95,
+                reason="continuation"
+            )
+        
+        # Switch only if confidence exceeds threshold
+        target = self.find_assistant(result.target_agent, ctx.assistants)
+        if result.target_agent_confidence >= self.switch_threshold:
+            return RouteDecision(
+                assistant=target,
+                confidence=result.target_agent_confidence,
+                reason="intent_switch"
+            )
+        
+        # Below threshold → abstain, let next tier decide
+        return None
+```
+
+**Key invariant:** Staying on `active_agent` is cheap (no model call needed if `is_continuation` is obvious from state); switching requires positive evidence.
+
+##### Smooth Handoffs (Without Breaking Streaming)
+
+When Agent A hands off to Agent B mid-conversation:
+
+1. **Shared history store:** Both agents read from the same `history_store`, so B sees what A discussed. No re-asking the user.
+
+2. **Flow lock handling:** If A is in a locked transactional flow (e.g., `flow_lock="payment_confirmation"`):
+   - **Option 1 (hold):** Tier 1 `LogicRoutingStrategy` blocks the switch until the flow completes or times out.
+   - **Option 2 (park + handoff):** `RouterAssistant` parks A's flow state and passes a brief `handoff_context` to B:
+     ```python
+     handoff_context = {
+         "from_agent": "PaymentAgent",
+         "parked_flow": "payment_confirmation",
+         "parked_state": {"amount": 200, "recipient": "Maria"},
+         "reason": "user_requested_balance"
+     }
+     ```
+   - B can reference this context or offer to resume A's flow later.
+
+3. **Streaming preservation:** Unlike PR #90's `ConciergeRouter`, handoffs happen *between* messages, not mid-stream. The `RouterAssistant`:
+   - Completes the current `async for chunk in ast.new_message()` stream.
+   - Updates `active_agent` in state.
+   - Routes the *next* message to B.
+   - Never buffers or interrupts an in-flight response.
+
+```python
+class RouterAssistant(BaseAssistant):
+    async def new_message(self, message: Message, local_state: dict = {}):
+        ctx = await self._build_routing_context(message)
+        decision = await self.strategy.select(ctx)
+        
+        # Update active_agent BEFORE dispatching (but after selection)
+        if decision.assistant != ctx.active_agent:
+            await self._handle_handoff(ctx.active_agent, decision.assistant, ctx)
+        
+        # Stream response from selected assistant WITHOUT buffering
+        async for chunk in decision.assistant.new_message(message, local_state):
+            yield chunk
+        
+        # Persist active_agent after successful response
+        await self._state_store.set_key(
+            message.lead.get_session_id(), 
+            "active_agent", 
+            decision.assistant.name
+        )
+```
+
+#### 6. Migration Path
 
 ```python
 # Before (LogicRouter)
