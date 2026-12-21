@@ -66,12 +66,14 @@ class TestBlendMessageAsyncAinvoke:
     @pytest.mark.asyncio
     async def test_blend_message_does_not_block_event_loop(self):
         """Verify blend_message doesn't block the event loop during LLM call."""
-        call_times = []
+        events = []
+        ainvoke_started = asyncio.Event()
 
         async def mock_ainvoke(messages):
-            call_times.append(("ainvoke_start", asyncio.get_event_loop().time()))
+            events.append("ainvoke_start")
+            ainvoke_started.set()
             await asyncio.sleep(0.01)
-            call_times.append(("ainvoke_end", asyncio.get_event_loop().time()))
+            events.append("ainvoke_end")
             return MagicMock(content="Result")
 
         mock_llm_instance = MagicMock()
@@ -88,18 +90,15 @@ class TestBlendMessageAsyncAinvoke:
         )
 
         async def concurrent_task():
-            call_times.append(("concurrent", asyncio.get_event_loop().time()))
+            await ainvoke_started.wait()
+            events.append("concurrent")
 
         await asyncio.gather(
             blend_message(ctx, message="Test"),
             concurrent_task(),
         )
 
-        ainvoke_start = next(t for name, t in call_times if name == "ainvoke_start")
-        ainvoke_end = next(t for name, t in call_times if name == "ainvoke_end")
-        concurrent = next(t for name, t in call_times if name == "concurrent")
-
-        assert ainvoke_start <= concurrent <= ainvoke_end, \
+        assert events == ["ainvoke_start", "concurrent", "ainvoke_end"], \
             "concurrent task should run while ainvoke is awaited"
 
 

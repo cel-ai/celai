@@ -11,6 +11,7 @@ from fastapi import APIRouter, HTTPException
 from aiogram.types.input_file import BufferedInputFile
 from aiogram.types import Message as AiogramMessage
 from cel.comms.utils import async_run
+from cel.connectors._common import hash_token  # keep: public import path since 0.x
 from cel.connectors.telegram.run_mode import RunMode
 from cel.gateway.model.base_connector import BaseConnector
 from cel.gateway.message_gateway import StreamMode
@@ -25,13 +26,6 @@ from cel.gateway.model.outgoing import OutgoingMessage,\
                                             OutgoingLinkMessage,\
                                             OutgoingSelectMessage,\
                                             OutgoingTextMessage
-
-
-def hash_token(token: str) -> str:
-    """Hash the token using SHA256. Returns last 8 characters of the hash."""
-    import hashlib
-    return hashlib.sha256(token.encode()).hexdigest()[-8:]
-    
 
 
 class TelegramConnector(BaseConnector):

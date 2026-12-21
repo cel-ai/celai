@@ -14,12 +14,12 @@ from fastapi import APIRouter, BackgroundTasks, Request
 from fastapi.responses import JSONResponse
 from loguru import logger as log
 import shortuuid
-from cel.connectors.telegram.telegram_connector import hash_token
+from cel.connectors._common import hash_token
 from cel.connectors.whatsapp.components.list_item import ListItem
 from cel.gateway.model.base_connector import BaseConnector
 from cel.connectors.whatsapp.components.reply_button import ReplyButton
 from cel.connectors.whatsapp.constants import BASE_URL
-from cel.connectors.whatsapp import WhatsappLead
+from cel.connectors.whatsapp.model.whatsapp_lead import WhatsappLead
 from cel.connectors.whatsapp.model.whatsapp_message import WhatsappMessage
 from cel.connectors.whatsapp.utils import build_headers
 from cel.gateway.message_gateway import StreamMode
