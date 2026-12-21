@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.10.0](https://github.com/cel-ai/celai/compare/v0.9.1...v0.10.0) (2026-12-21)
+
+
+### Features
+
+* **api:** add public namespace facades, __all__, and py.typed ([#146](https://github.com/cel-ai/celai/issues/146)) ([5703a89](https://github.com/cel-ai/celai/commit/5703a8907aa8ad61f20ba6abf7bce4862e6f9134))
+* **enhancers:** support composable message enhancer pipelines ([#149](https://github.com/cel-ai/celai/issues/149)) ([118f069](https://github.com/cel-ai/celai/commit/118f0697a40f796d8a8e9361ad00dcdd9285df7a))
+* **routing:** implement ADR-0001 message routing architecture ([#151](https://github.com/cel-ai/celai/issues/151)) ([3003b8b](https://github.com/cel-ai/celai/commit/3003b8b355d959074a2362ebb149e70b7fc158f4))
+* **whatsapp:** add Markdown formatter enhancer and safe message chunking ([#150](https://github.com/cel-ai/celai/issues/150)) ([c0d6230](https://github.com/cel-ai/celai/commit/c0d62302adaca6b68cbcab7958462df82592c330))
+* **whatsapp:** add typing indicator with automatic refresh ([#148](https://github.com/cel-ai/celai/issues/148)) ([6d6edb8](https://github.com/cel-ai/celai/commit/6d6edb80de3120757858e1474ee39a3077ae14b3))
+
+
+### Documentation
+
+* **adr:** initialize ADR directory and propose message routing architecture ([#143](https://github.com/cel-ai/celai/issues/143)) ([d6983e9](https://github.com/cel-ai/celai/commit/d6983e9bc264943c5c5f86556710929dd5f7785f))
+* **examples:** migrate examples to public namespace facades ([#147](https://github.com/cel-ai/celai/issues/147)) ([d0cced4](https://github.com/cel-ai/celai/commit/d0cced4b612a5f4a4ada95ee6245b65988a2bfa0))
+* **examples:** reorganize and modernize examples into progressive guide ([#145](https://github.com/cel-ai/celai/issues/145)) ([6d126f2](https://github.com/cel-ai/celai/commit/6d126f29f395766ffbb0c480b3c253c412bec1b8))
+* **examples:** update examples for routing, enhancer pipelines, and WhatsApp features ([#152](https://github.com/cel-ai/celai/issues/152)) ([93033a4](https://github.com/cel-ai/celai/commit/93033a46e1c7f3d9c9290a8044bd5a7fbae28edb))
+* **whatsapp:** add Meta WhatsApp Cloud API capability assessment ([#153](https://github.com/cel-ai/celai/issues/153)) ([ebb7628](https://github.com/cel-ai/celai/commit/ebb762886b8059f1f2f405c847feede0fd540da9))
+
 ## [0.9.1](https://github.com/cel-ai/celai/compare/v0.9.0...v0.9.1) (2026-12-20)
 
 
