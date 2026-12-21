@@ -12,6 +12,12 @@ What you learn:
 - ssl=True: verifies the TLS certificate of the Graph API.
 - InMemoryDeduplicator: Meta retries webhooks; each message is answered once.
   Use RedisDeduplicator when you run more than one replica.
+- enable_typing_indicator and typing_refresh_interval: the user sees
+  "typing..." while the assistant works, even on replies that take longer
+  than the ~25 seconds after which WhatsApp hides the indicator.
+- WhatsAppMarkdownEnhancer: rewrites the LLM's Markdown (**bold**, # Title,
+  [label](url)) into WhatsApp formatting, without an LLM call. Replies longer
+  than WhatsApp's 4096-character limit are split into several messages.
 - send_buttons_message (up to 3 buttons), send_select_message (a list) and
   send_link_message. The option the user picks arrives as a text message.
 
@@ -40,6 +46,7 @@ from dotenv import load_dotenv
 from cel import MacawAssistant, MessageGateway, PromptTemplate, RequestContext, StreamMode
 from cel.connectors import WhatsappConnector
 from cel.connectors.whatsapp import InMemoryDeduplicator
+from cel.message_enhancers import WhatsAppMarkdownEnhancer
 
 load_dotenv()
 
@@ -83,6 +90,11 @@ whatsapp = WhatsappConnector(
     # WhatsApp has no message editing, so each sentence goes out as soon as it
     # is ready instead of waiting for the full reply.
     stream_mode=StreamMode.SENTENCE,
+    # Marks each incoming message as read and shows "typing..." until the reply
+    # is sent. WhatsApp hides the indicator after ~25 seconds, so it is sent
+    # again every typing_refresh_interval seconds. These are the defaults.
+    enable_typing_indicator=True,
+    typing_refresh_interval=20.0,
 )
 
 webhook_url = os.getenv("WEBHOOK_URL")
@@ -95,6 +107,8 @@ gateway = MessageGateway(
     # Pauses between sentences, longer for longer sentences, so the reply reads
     # like someone typing. Applies to StreamMode.SENTENCE.
     delivery_rate_control=True,
+    # Deterministic and offline, so it also works on streamed sentences.
+    message_enhancer=WhatsAppMarkdownEnhancer(),
 )
 gateway.register_connector(whatsapp)
 
