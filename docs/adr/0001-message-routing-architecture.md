@@ -223,40 +223,69 @@ This window (2–4 turns) gives strategies enough context to understand `"200"` 
 @dataclass
 class DecisionModelRoutingStrategy:
     """Fast typed decision model with hysteresis."""
-    model: JevClient  # TypeSafe Jev or similar
-    switch_threshold: float = 0.80  # Must exceed this to switch agents
+    adapter: DecisionModelAdapter              # See Section 6 for adapter protocol
+    switch_threshold: float = 0.80             # Must exceed this to switch agents
+    continuation_threshold: float = 0.70       # BoolAnswer probability threshold
+    frustration_threshold: float = 0.70        # ScoreAnswer level threshold
     
     async def select(self, ctx: RoutingContext) -> RouteDecision | None:
-        # Run parallel typed questions in one Jev call
-        result = await self.model.ask({
-            "is_continuation": {"type": "noul"},           # Is this a continuation of active flow?
-            "target_agent": {"type": "choice", "options": [a.name for a in ctx.assistants]},
-            "frustration": {"type": "score", "range": [0, 1]},
-        }, context=ctx.context_window)
+        # Build typed questions for batched call
+        questions = {
+            "is_continuation": BoolQuestion(),   # noul/predicate → BoolAnswer(probability)
+            "target_agent": ChoiceQuestion(options=[a.name for a in ctx.assistants]),
+            "frustration": ScoreQuestion(levels=5),  # → ScoreAnswer(value, level, probabilities)
+        }
+        
+        try:
+            result = await self.adapter.decide(
+                state=DecisionState(context=ctx.context_window),
+                questions=questions,
+                timeout=0.5  # Fast timeout for routing decisions
+            )
+        except (DecisionTimeoutError, DecisionProviderError, DecisionAuthError):
+            # On any error, abstain so cascade continues safely
+            return None
+        
+        # Check for refusals/safety blocks → abstain
+        if any(a.refused for a in result.answers.values() if hasattr(a, 'refused') and a.refused):
+            return None
         
         # High frustration → escalate
-        if result.frustration > 0.7:
+        # ScoreAnswer returns level (0-4) and probabilities; compute weighted frustration
+        frustration_answer = result.answers["frustration"]
+        frustration_score = sum(
+            p * (i / (len(frustration_answer.probabilities) - 1))
+            for i, p in enumerate(frustration_answer.probabilities)
+        )
+        if frustration_score >= self.frustration_threshold:
             return RouteDecision(
                 assistant=self.human_escalation_handler,
-                confidence=result.frustration,
+                confidence=frustration_score,  # Cel.ai computes confidence from raw probabilities
                 reason="high_frustration",
-                signals={"frustration": result.frustration}
+                signals={"frustration": frustration_score}
             )
         
         # Continuation of current flow → stay on active_agent
-        if result.is_continuation and ctx.active_agent:
+        # BoolAnswer.probability is P(yes); compare against threshold, not raw bool
+        continuation_answer = result.answers["is_continuation"]
+        if continuation_answer.probability >= self.continuation_threshold and ctx.active_agent:
             return RouteDecision(
                 assistant=ctx.active_agent,
-                confidence=0.95,
+                confidence=continuation_answer.probability,
                 reason="continuation"
             )
         
         # Switch only if confidence exceeds threshold
-        target = self.find_assistant(result.target_agent, ctx.assistants)
-        if result.target_agent_confidence >= self.switch_threshold:
+        # ChoiceAnswer.probabilities is dict[option, probability]
+        choice_answer = result.answers["target_agent"]
+        best_option = max(choice_answer.probabilities, key=choice_answer.probabilities.get)
+        best_prob = choice_answer.probabilities[best_option]
+        
+        if best_prob >= self.switch_threshold:
+            target = self.find_assistant(best_option, ctx.assistants)
             return RouteDecision(
                 assistant=target,
-                confidence=result.target_agent_confidence,
+                confidence=best_prob,  # Cel.ai computes confidence from raw probabilities
                 reason="intent_switch"
             )
         
@@ -313,7 +342,95 @@ class RouterAssistant(BaseAssistant):
         )
 ```
 
-#### 6. Migration Path
+#### 6. Supported Decision Models & `DecisionModelAdapter` Specification
+
+##### Native Decision Model Providers
+
+All providers below are **native typed decision APIs** returning calibrated probabilities in a single batched call—none are logprobs/structured-output wrappers.
+
+| Provider | Models | Endpoint | Modes | Latency | Pricing | Auth | Notes |
+|----------|--------|----------|-------|---------|---------|------|-------|
+| **TypeSafe Jev** | `jev-1.14.0`, `jev-1.16.0` (LTSafe 24-mo) | `POST https://api.typesafe.ai/v1/systemone` or OpenRouter `/api/v1/decisions` | `choice`, `noul`, `score`, `box` | p50 ~69–86 ms | $0.042/M in (output free) | `TYPESAFE_API_KEY` / `OPENROUTER_API_KEY` | Pin versioned IDs for threshold stability; `httpx` or MIT `typesafe-sdk` |
+| **Google Gemini Decisions** | `gemini-decision-2`, `gemini-decision-1` | `POST https://generativelanguage.googleapis.com/v1beta/decisions` | `noul`, `choice`, `score` | — | $0.10/M in + free tier | `x-goog-api-key` header; `GOOGLE_API_KEY` / `GEMINI_API_KEY` | Multimodal (text, image, audio, video, PDF); uses `input` not `state`; handle `prompt_feedback.block_reason` as abstention |
+| **OpenAI Decisions** | `gpt-6-luna` (GA) | `POST /v1/decisions` | `predicate`, `choice`, `score`, `refusal` | — | $0.10/M in ($0.01/M cached) | `OPENAI_API_KEY` | SDK requires `openai>=3.26.0` (conflicts with `celai`'s `>=1.30.1`)—use `httpx`; `questions`/`answers` are lists indexed by `name`; handle `type: "refusal"` as abstention |
+| **Perplexity Decider** | `pplx-decider-v1.3` (27B), `flash-v1.3` (4B) | `POST https://api.perplexity.ai/v1/decisions` | `noul`, `choice`, `score`, `locate` | — | $0.02/M (27B), $0.01/M (flash) | `PERPLEXITY_API_KEY` | System One format (share adapter code with Jev); **self-hosted** via SGLang (`perplexity-ai/pplx-decider-v1-27b` at `/v1/systemone`, no key) |
+
+**OSS/local alternatives** (future custom adapters): `jaredpalmer/kev`, `feder-cr/jev`, `Knowledgator/GLiClass`.
+
+##### `DecisionModelAdapter` Protocol
+
+```python
+from typing import Protocol, Mapping
+from dataclasses import dataclass
+
+@dataclass
+class DecisionState:
+    """Serializable context for the decision model."""
+    context: list[dict] | str      # Context window or plain text
+
+@dataclass
+class BoolQuestion:
+    """Maps to noul (Jev/Gemini/Perplexity) or predicate (OpenAI)."""
+    pass
+
+@dataclass  
+class ChoiceQuestion:
+    """Select one option from a list."""
+    options: list[str]
+
+@dataclass
+class ScoreQuestion:
+    """Return a level on an ordinal scale."""
+    levels: int = 5                # e.g., 5 levels → 0-4
+
+@dataclass
+class BoolAnswer:
+    probability: float             # P(yes) in [0, 1]
+    refused: bool = False
+
+@dataclass
+class ChoiceAnswer:
+    value: str                     # Selected option
+    probabilities: dict[str, float]  # Per-option probabilities
+    refused: bool = False
+
+@dataclass
+class ScoreAnswer:
+    value: float                   # Weighted score (provider-specific)
+    level: int                     # Discrete level (0 to levels-1)
+    label: str | None              # Optional level label
+    probabilities: list[float]     # Per-level probabilities
+    refused: bool = False
+
+@dataclass
+class DecisionResult:
+    answers: dict[str, BoolAnswer | ChoiceAnswer | ScoreAnswer]
+
+Question = BoolQuestion | ChoiceQuestion | ScoreQuestion
+
+class DecisionTimeoutError(Exception): pass
+class DecisionAuthError(Exception): pass
+class DecisionRateLimitError(Exception): pass
+class DecisionProviderError(Exception): pass
+class DecisionMalformedResponseError(Exception): pass
+
+class DecisionModelAdapter(Protocol):
+    async def decide(
+        self,
+        state: DecisionState,
+        questions: Mapping[str, Question],
+        *,
+        timeout: float | None = None
+    ) -> DecisionResult:
+        """Batch multiple typed questions in one call. Raises typed errors."""
+        ...
+```
+
+**Design rules:**
+- **Compute `confidence` in Cel.ai:** Providers calculate their own `confidence` differently; use raw `probabilities` from answers to compute routing confidence uniformly.
+- **Abstain on failure:** On any error, timeout, refusal, or safety block, `DecisionModelRoutingStrategy` returns `None` so the cascade continues safely—never drop the conversation.
+
+#### 7. Migration Path
 
 ```python
 # Before (LogicRouter)
@@ -376,8 +493,16 @@ This ADR explicitly does **not** cover:
 
 ## References
 
+### Cel.ai Codebase
 - Current `LogicRouter`: `cel/assistants/router/logic_router.py`
 - Current `AgenticRouter`: `cel/assistants/router/agentic_router.py`
 - PR #90 (ConciergeRouter): https://github.com/cel-ai/celai/pull/90
 - BaseAssistant: `cel/assistants/base_assistant.py`
 - MessageGateway integration: `cel/gateway/message_gateway.py`
+
+### Decision Model Provider Documentation
+- TypeSafe Jev: https://docs.typesafe.ai/models.md
+- OpenRouter Jev Guide: https://openrouter.ai/docs/guides/community/jev
+- Google Gemini Decisions: https://ai.google.dev/gemini-api/docs/models/gemini-decision-2
+- OpenAI Decisions API: https://openai.com/index/decisions-api/
+- Perplexity Decider: https://docs.perplexity.ai/docs/decisions/decisions
