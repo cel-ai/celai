@@ -27,10 +27,12 @@ Supported Connectors:
 
 Off the shelf, Cel.ai provides a powerful tools such as:
 
-- Multi Asssitant Router
-  - Logic Router based on state variables
-  - Agentic Router based on user itent and context
-  - Semantic Router (coming soon)
+- Multi Assistant Router (`RouterAssistant`) with pluggable routing strategies
+  - Logic routing based on state variables
+  - LLM intent routing based on user intent and context
+  - Typed decision models (TypeSafe Jev, Perplexity Decider) with confidence thresholds
+  - Sticky agents with explicit handoff, and cascades of strategies
+  - Semantic routing (coming soon)
 - Tooling
 - Events: `message`, `image`, `new_conversation`, and more
 - Powered by Langchain
@@ -48,11 +50,11 @@ Off the shelf, Cel.ai provides a powerful tools such as:
 
 Cel.ai provides a powerful multi-assistant router that allows you to create complex conversational assistants easily. This architecture allows you to scale in a modular way, adding new assistants as needed. The routing can be done based on state variables, user intent, or context.
 
-Agentic Router is the most powerful router in Cel.ai. It allows you to triage messages to different assistants based on user intent and context. It keeps prompts small and focused, allowing for more accurate responses.
+`RouterAssistant` separates choosing the assistant (a routing strategy) from running it. Strategies route with your own rules, an LLM, or a typed decision model, and chain into a cascade where deterministic rules always win and a fallback always answers. Short replies such as "200" or "yes" stay with the assistant that asked the question. Routing keeps prompts small and focused, allowing for more accurate responses. See [ADR-0001](docs/adr/0001-message-routing-architecture.md) for the design.
 
 Keep prompts at mininal length and focused on a single task will ensure that the user experience is optimal and the response cost are kept low.
 
-For example, if you are building a virtual assistant for a hotel, you can have different assistants for booking/reservation, cancellation, room service, and check-out. The Agentic Router will automatically route messages to the correct assistant based on the user's intent.
+For example, if you are building a virtual assistant for a hotel, you can have different assistants for booking/reservation, cancellation, room service, and check-out. The router will automatically route messages to the correct assistant based on the user's intent.
 
 
 <p align="center">

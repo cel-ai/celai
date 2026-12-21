@@ -7,10 +7,11 @@ pick the agent for each message with a plain Python function. The function
 decides from the conversation state, so routing is deterministic and free.
 
 What you learn:
-- LogicRouter: an assistant made of other assistants. The gateway sees a
+- RouterAssistant: an assistant made of other assistants. The gateway sees a
   single assistant.
-- assistant_selector_func: receives any of lead, session_id, message, state
-  and assistants by name, and returns the agent for this message.
+- LogicRoutingStrategy: wraps your selector function. It receives any of
+  lead, session_id, text, message, state, assistants and active_agent by
+  name, and returns the agent for this message.
 - Shared history and state: every agent sees the whole conversation, and a
   tool in one agent (register_customer) changes where the next message goes.
 - Building each agent in its own module (onboarding_agent.py,
@@ -23,14 +24,15 @@ Run from the repository root:
     poetry run python examples/06_rag_and_routing/03_logic_router/assistant.py
 
 Ask for your balance: the onboarding agent registers you first, then the
-balance agent answers. /state shows the routing flag, /reset all starts over.
+balance agent answers. /state shows the routing flag, /route shows the
+active agent, /reset all starts over.
 """
 import sys
 
 from dotenv import load_dotenv
 from loguru import logger as log
 
-from cel import BaseAssistant, LogicRouter, MessageGateway, StreamMode
+from cel import BaseAssistant, LogicRoutingStrategy, MessageGateway, RouterAssistant, StreamMode
 from cel.connectors import CliConnector
 from cel.stores import InMemoryHistoryProvider, InMemoryStateProvider
 
@@ -60,9 +62,9 @@ def select_agent(state: dict) -> BaseAssistant:
     return onboarding_agent
 
 
-router = LogicRouter(
+router = RouterAssistant(
     assistants=[onboarding_agent, balance_agent],
-    assistant_selector_func=select_agent,
+    strategy=LogicRoutingStrategy(select_agent),
     history_store=history_store,
     state_store=state_store,
 )

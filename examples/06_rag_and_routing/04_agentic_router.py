@@ -6,14 +6,18 @@ Let an LLM pick the agent for each message from the recent dialog, when the
 choice depends on what the user means rather than on a state flag.
 
 What you learn:
-- AgenticRouter: an extra LLM call per message reads the last messages and
-  answers with the name of the best agent.
-- Agent names matter: the router matches the LLM's answer against them, so
-  make them short and self-explanatory.
-- default_assistant: the agent used when the router is not sure.
+- RouterAssistant with LLMIntentRoutingStrategy: an extra LLM call per
+  message reads the recent turns and every agent's name and description, and
+  answers with the best agent. The call is awaited, so other conversations
+  keep flowing while it runs.
+- Names and descriptions matter: the LLM picks from them, so make them short
+  and self-explanatory.
+- default_assistant and fallback_assistant: the agent used when the LLM is
+  not sure or fails.
 
-Compared with LogicRouter (03_logic_router), routing costs one more LLM call
-per message and is not deterministic. Prefer LogicRouter when a rule can decide.
+Compared with logic routing (03_logic_router), routing costs one more LLM call
+per message and is not deterministic. Prefer LogicRoutingStrategy when a rule
+can decide, and chain both with CascadeRoutingStrategy when you need both.
 
 Requires:
 - OPENAI_API_KEY
@@ -29,12 +33,13 @@ from dotenv import load_dotenv
 from loguru import logger as log
 
 from cel import (
-    AgenticRouter,
     FunctionContext,
+    LLMIntentRoutingStrategy,
     MacawAssistant,
     MessageGateway,
     Param,
     PromptTemplate,
+    RouterAssistant,
     StreamMode,
 )
 from cel.connectors import CliConnector
@@ -86,13 +91,14 @@ async def send_money(params: dict):
     return FunctionContext.response_text(f"Transfer of {params['amount']} USD to {params['recipient']} completed.")
 
 
-router = AgenticRouter(
+router = RouterAssistant(
     assistants=[balance_agent, transfer_agent],
+    strategy=LLMIntentRoutingStrategy(default_assistant=balance_agent),
+    fallback_assistant=balance_agent,
     history_store=history_store,
     state_store=state_store,
-    # How many previous messages the routing LLM reads.
-    history_length=5,
-    default_assistant=0,
+    # How many previous turns (user message + reply) the routing LLM reads.
+    context_turns=3,
 )
 
 gateway = MessageGateway(assistant=router, host="127.0.0.1", port=5004)
