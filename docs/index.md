@@ -57,3 +57,23 @@ At the core of Cel.ai are Assistants, which handle everything from conversation 
 
 ### Message Enhancers
 Message Enhancers are used to process the assistant's responses before they are sent to the user. This can include formatting the response, adding additional information, or enhancing the response with additional data. For example, you can use a `SmartMessageEnhancerOpenAI` to enhance the assistant's responses using the OpenAI API.
+
+Enhancers can be chained. Pass a list (or a `MessageEnhancerPipeline`) and each enhancer receives the message built by the previous one. Subclass `BaseMessageEnhancer` to write a stage that works on the `OutgoingMessage` itself; plain `(lead, text, is_partial)` enhancers such as `SmartMessageEnhancerOpenAI` can be mixed in freely.
+
+```python
+from cel.message_enhancers import BaseMessageEnhancer, SmartMessageEnhancerOpenAI
+
+
+class Signature(BaseMessageEnhancer):
+    async def enhance(self, message, is_partial=False):
+        if not is_partial:
+            message.content += "\n-- Sent by Cel.ai"
+        return message
+
+
+gateway = MessageGateway(
+    assistant=ast,
+    message_enhancer=[SmartMessageEnhancerOpenAI(), Signature()],
+)
+gateway.register_enhancer(AnotherEnhancer())  # appended to the end of the pipeline
+```
