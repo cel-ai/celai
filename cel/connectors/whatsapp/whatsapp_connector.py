@@ -30,6 +30,7 @@ from cel.gateway.model.outgoing import OutgoingMessage,\
                                             OutgoingSelectMessage,\
                                             OutgoingTextMessage
 from cel.gateway.model.outgoing.outgoing_message_buttons import OutgoingButtonsMessage
+from cel.message_enhancers.whatsapp_markdown_enhancer import WHATSAPP_TEXT_MAX_LENGTH, split_whatsapp_text
 from .functions.utils import changed_field, is_message, is_reaction
 from .deduplication import (
     MessageDeduplicator,
@@ -60,6 +61,7 @@ SECTION_TITLE_LIMIT = 24
 REPLY_BUTTON_TITLE_LIMIT = 20
 HEADER_TEXT_LIMIT = 60
 FOOTER_TEXT_LIMIT = 60
+TEXT_BODY_LIMIT = WHATSAPP_TEXT_MAX_LENGTH
 
 
 def _context_fields(reply_to: str | None) -> dict:
@@ -460,32 +462,39 @@ class WhatsappConnector(BaseConnector):
             - metadata[dict]: Metadata to send with the message
             - is_partial[bool]: If the message is partial or not
             - reply_to[str]: wamid of the message to quote
+
+        Texts longer than the Cloud API limit (4096 characters) are split with
+        `split_whatsapp_text` and sent as consecutive messages; only the first
+        one quotes `reply_to`. If a part fails, the remaining parts are not sent.
         """
         
         assert isinstance(lead, WhatsappLead), "lead must be instance of WhatsappLead"
         
         dest_label = lead.phone or lead.user_id
-        data = {
-            "messaging_product": "whatsapp",
-            "recipient_type": "individual",
-            "type": "text",
-            "text": {
-                "preview_url": False, 
-                "body": text
-            },
-            **lead.destination_fields(),
-            **_context_fields(reply_to),
-        }
-        
-        headers = build_headers(self.token)
-        log.info(f"Sending message to {dest_label}")
-        
+        chunks = split_whatsapp_text(text, max_length=TEXT_BODY_LIMIT) if len(text) > TEXT_BODY_LIMIT else [text]
         session = await self._get_session()
-        async with session.post(f"{self.url}", headers=headers, json=data) as r:
-            if r.status == 200:
-                log.info(f"Message sent to {dest_label}")
-            else:
-                log.error(await r.json())
+        for index, chunk in enumerate(chunks):
+            data = {
+                "messaging_product": "whatsapp",
+                "recipient_type": "individual",
+                "type": "text",
+                "text": {
+                    "preview_url": False, 
+                    "body": chunk
+                },
+                **lead.destination_fields(),
+                **_context_fields(reply_to if index == 0 else None),
+            }
+            part = f" (part {index + 1}/{len(chunks)})" if len(chunks) > 1 else ""
+            log.info(f"Sending message to {dest_label}{part}")
+            async with session.post(f"{self.url}", headers=build_headers(self.token), json=data) as r:
+                if r.status == 200:
+                    log.info(f"Message sent to {dest_label}{part}")
+                else:
+                    log.error(await r.json())
+                    if len(chunks) > 1:
+                        log.error(f"Stopped sending long message to {dest_label} after part {index + 1}/{len(chunks)}")
+                    return
 
     async def send_select_message(self, 
                                   lead: WhatsappLead, 

@@ -104,6 +104,20 @@ gateway.run()
 ```
 
 
+## Formatting and long messages
+
+LLMs answer in Markdown (`**bold**`, `# Title`, `[label](url)`), which WhatsApp shows literally. `WhatsAppMarkdownEnhancer` rewrites it into WhatsApp formatting (`*bold*`, `~strike~`, `- item`, `label (url)`) with deterministic rules, no LLM call. Code blocks, inline code, URLs and identifiers such as `snake_case` are left untouched. By default it only formats messages to WhatsApp leads, so it is safe in bots that also serve Telegram or other channels; pass `whatsapp_only=False` to format every channel.
+
+```python
+from cel.message_enhancers import WhatsAppMarkdownEnhancer
+
+gateway = MessageGateway(assistant=ast, message_enhancer=WhatsAppMarkdownEnhancer())
+```
+
+The formatter and splitter are also available as functions: `format_whatsapp_markdown(text)` and `split_whatsapp_text(text, max_length=4096)`.
+
+The Cloud API rejects text messages longer than 4096 characters. `send_text_message` splits longer texts on paragraph, line or word boundaries and sends the parts in order; only the first part quotes `reply_to`. If a part fails, the remaining parts are not sent.
+
 ## User identity (phone and BSUID)
 
 WhatsApp Cloud API webhooks now include a business-scoped user ID (`user_id` / `from_user_id`) in addition to the phone number (`wa_id` / `from`). Users who adopt a username may omit the phone number.
