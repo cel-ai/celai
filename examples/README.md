@@ -80,8 +80,13 @@ port 5004, and either:
 
 The examples follow the same rules, so you can copy one as the start of your project:
 
-- Cel.ai classes are imported from the module that defines them, e.g.
-  `from cel.gateway.message_gateway import MessageGateway`.
+- Cel.ai classes are imported from its public packages. Core classes come from `cel`,
+  e.g. `from cel import MacawAssistant, MessageGateway, PromptTemplate, StreamMode`.
+  The rest come from `cel.connectors`, `cel.stores`, `cel.middlewares`, `cel.rag`,
+  `cel.voice` and `cel.message_enhancers`. WhatsApp helpers such as
+  `InMemoryDeduplicator` come from `cel.connectors.whatsapp`, and session locks from
+  `cel.gateway`. A deep module path is used only for names no public package exports:
+  `ChatOpenAIOpenRouter` and the `cel.testing` test doubles.
 - Secrets come only from environment variables. Required ones use `os.environ[...]`,
   so a missing variable fails at startup with its name.
 - Handlers are `async`, and receive their arguments by name (`ctx`, `lead`,

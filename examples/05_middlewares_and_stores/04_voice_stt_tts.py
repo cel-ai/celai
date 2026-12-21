@@ -28,12 +28,10 @@ import os
 
 from dotenv import load_dotenv
 
-from cel.assistants.macaw.macaw_assistant import MacawAssistant
-from cel.connectors.telegram.telegram_connector import TelegramConnector
-from cel.gateway.message_gateway import MessageGateway, StreamMode
-from cel.middlewares.deepgram_stt import DeepgramSTTMiddleware
-from cel.prompt.prompt_template import PromptTemplate
-from cel.voice.elevenlabs_adapter import ElevenLabsAdapter
+from cel import MacawAssistant, MessageGateway, PromptTemplate, StreamMode
+from cel.connectors import TelegramConnector
+from cel.middlewares import DeepgramSTTMiddleware
+from cel.voice import ElevenLabsAdapter
 
 load_dotenv()
 

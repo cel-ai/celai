@@ -32,12 +32,9 @@ import os
 
 from dotenv import load_dotenv
 
-from cel.assistants.macaw.macaw_assistant import MacawAssistant
-from cel.assistants.request_context import RequestContext
-from cel.connectors.telegram.telegram_connector import TelegramConnector
-from cel.gateway.message_gateway import MessageGateway, StreamMode
-from cel.middlewares.session_middleware import SessionMiddleware
-from cel.prompt.prompt_template import PromptTemplate
+from cel import MacawAssistant, MessageGateway, PromptTemplate, RequestContext, StreamMode
+from cel.connectors import TelegramConnector
+from cel.middlewares import SessionMiddleware
 
 load_dotenv()
 

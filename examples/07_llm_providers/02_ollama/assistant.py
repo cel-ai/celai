@@ -31,13 +31,9 @@ from dotenv import load_dotenv
 from langchain_ollama import ChatOllama
 from loguru import logger as log
 
-from cel.assistants.macaw.macaw_assistant import MacawAssistant
-from cel.assistants.macaw.macaw_settings import MacawSettings
-from cel.connectors.cli.cli_connector import CliConnector
-from cel.gateway.message_gateway import MessageGateway, StreamMode
-from cel.prompt.prompt_template import PromptTemplate
-from cel.rag.providers.markdown_rag import MarkdownRAG
-from cel.rag.text2vec.cached_ollama import CachedOllamaEmbedding
+from cel import MacawAssistant, MacawSettings, MessageGateway, PromptTemplate, StreamMode
+from cel.connectors import CliConnector
+from cel.rag import CachedOllamaEmbedding, MarkdownRAG
 
 load_dotenv()
 

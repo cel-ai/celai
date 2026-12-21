@@ -27,13 +27,16 @@ import sys
 from dotenv import load_dotenv
 from loguru import logger as log
 
-from cel.assistants.common import Param
-from cel.assistants.function_context import FunctionContext
-from cel.assistants.macaw.macaw_assistant import MacawAssistant
-from cel.assistants.request_context import RequestContext
-from cel.connectors.cli.cli_connector import CliConnector
-from cel.gateway.message_gateway import MessageGateway, StreamMode
-from cel.prompt.prompt_template import PromptTemplate
+from cel import (
+    FunctionContext,
+    MacawAssistant,
+    MessageGateway,
+    Param,
+    PromptTemplate,
+    RequestContext,
+    StreamMode,
+)
+from cel.connectors import CliConnector
 
 load_dotenv()
 

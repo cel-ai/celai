@@ -25,15 +25,9 @@ import os
 
 from dotenv import load_dotenv
 
-from cel.assistants.macaw.macaw_assistant import MacawAssistant
-from cel.connectors.telegram.model.telegram_lead import TelegramLead
-from cel.connectors.telegram.telegram_connector import TelegramConnector
-from cel.connectors.whatsapp.deduplication import InMemoryDeduplicator
-from cel.connectors.whatsapp.model.whatsapp_lead import WhatsappLead
-from cel.connectors.whatsapp.whatsapp_connector import WhatsappConnector
-from cel.gateway.message_gateway import MessageGateway, StreamMode
-from cel.gateway.model.conversation_lead import ConversationLead
-from cel.prompt.prompt_template import PromptTemplate
+from cel import ConversationLead, MacawAssistant, MessageGateway, PromptTemplate, StreamMode
+from cel.connectors import TelegramConnector, TelegramLead, WhatsappConnector, WhatsappLead
+from cel.connectors.whatsapp import InMemoryDeduplicator
 
 load_dotenv()
 

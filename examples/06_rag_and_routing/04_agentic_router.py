@@ -28,15 +28,17 @@ import sys
 from dotenv import load_dotenv
 from loguru import logger as log
 
-from cel.assistants.common import Param
-from cel.assistants.function_context import FunctionContext
-from cel.assistants.macaw.macaw_assistant import MacawAssistant
-from cel.assistants.router.agentic_router import AgenticRouter
-from cel.connectors.cli.cli_connector import CliConnector
-from cel.gateway.message_gateway import MessageGateway, StreamMode
-from cel.prompt.prompt_template import PromptTemplate
-from cel.stores.history.history_inmemory_provider import InMemoryHistoryProvider
-from cel.stores.state.state_inmemory_provider import InMemoryStateProvider
+from cel import (
+    AgenticRouter,
+    FunctionContext,
+    MacawAssistant,
+    MessageGateway,
+    Param,
+    PromptTemplate,
+    StreamMode,
+)
+from cel.connectors import CliConnector
+from cel.stores import InMemoryHistoryProvider, InMemoryStateProvider
 
 load_dotenv()
 
