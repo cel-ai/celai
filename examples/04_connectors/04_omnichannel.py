@@ -10,6 +10,8 @@ What you learn:
 - Each connector adds its own webhook routes to the same server.
 - The lead class tells you which channel a message came from (TelegramLead,
   WhatsappLead...), so you can adapt the prompt or the flow per channel.
+- WhatsAppMarkdownEnhancer on a shared gateway: it rewrites Markdown only in
+  messages to WhatsApp leads, so Telegram replies go out unchanged.
 
 Requires:
 - OPENAI_API_KEY
@@ -28,6 +30,7 @@ from dotenv import load_dotenv
 from cel import ConversationLead, MacawAssistant, MessageGateway, PromptTemplate, StreamMode
 from cel.connectors import TelegramConnector, TelegramLead, WhatsappConnector, WhatsappLead
 from cel.connectors.whatsapp import InMemoryDeduplicator
+from cel.message_enhancers import WhatsAppMarkdownEnhancer
 
 load_dotenv()
 
@@ -55,6 +58,9 @@ gateway = MessageGateway(
     host="127.0.0.1",
     port=5004,
     delivery_rate_control=True,
+    # LLMs often answer in Markdown even when asked not to. whatsapp_only=True
+    # (the default) keeps messages to other channels as they are.
+    message_enhancer=WhatsAppMarkdownEnhancer(whatsapp_only=True),
 )
 
 # Telegram registers its webhook at startup, using the gateway's public URL.

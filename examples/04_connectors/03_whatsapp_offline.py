@@ -31,9 +31,7 @@ from loguru import logger as log
 from cel import MacawAssistant, MessageGateway, PromptTemplate, RequestContext, StreamMode
 from cel.connectors import WhatsappConnector
 from cel.connectors.whatsapp import InMemoryDeduplicator
-from cel.testing.driver import SignatureMode, WebhookDriver
-from cel.testing.envelope import DEFAULT_PHONE_NUMBER_ID
-from cel.testing.fake_graph_api import FakeGraphAPI
+from cel.testing import DEFAULT_PHONE_NUMBER_ID, FakeGraphAPI, SignatureMode, WebhookDriver
 
 log.remove()
 log.add(sys.stderr, level="ERROR")
