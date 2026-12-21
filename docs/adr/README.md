@@ -56,4 +56,4 @@ What are the trade-offs and results of this decision?
 
 | ADR | Title | Status | Date |
 |-----|-------|--------|------|
-| [ADR-0001](0001-message-routing-architecture.md) | Message Routing Architecture | Proposed | 2026-12-21 |
+| [ADR-0001](0001-message-routing-architecture.md) | Message Routing Architecture | Accepted | 2026-12-21 |
