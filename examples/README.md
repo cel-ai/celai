@@ -57,9 +57,10 @@ port 5004, and either:
 | 3 · Tools and state | [`03_tools_and_state/02_conversation_state.py`](03_tools_and_state/02_conversation_state.py) | Read and write conversation state from events, tools and prompts | `OPENAI_API_KEY` | `poetry run python examples/03_tools_and_state/02_conversation_state.py` |
 | 3 · Tools and state | [`03_tools_and_state/03_task_manager/`](03_tools_and_state/03_task_manager/assistant.py) | Several tools sharing state: a to-do list assistant | `OPENAI_API_KEY` | `poetry run python examples/03_tools_and_state/03_task_manager/assistant.py` |
 | 4 · Connectors | [`04_connectors/01_telegram_rich_messages.py`](04_connectors/01_telegram_rich_messages.py) | Link buttons, option keyboards, `SmartMessageEnhancerOpenAI` | `OPENAI_API_KEY`, `TELEGRAM_TOKEN`, public URL | `poetry run python examples/04_connectors/01_telegram_rich_messages.py` |
-| 4 · Connectors | [`04_connectors/02_whatsapp_assistant.py`](04_connectors/02_whatsapp_assistant.py) | WhatsApp with signature verification, TLS, deduplication; buttons and lists | `OPENAI_API_KEY`, `WHATSAPP_*`, public URL | `poetry run python examples/04_connectors/02_whatsapp_assistant.py` |
+| 4 · Connectors | [`04_connectors/02_whatsapp_assistant.py`](04_connectors/02_whatsapp_assistant.py) | WhatsApp with signature verification, TLS, deduplication, a refreshed typing indicator and `WhatsAppMarkdownEnhancer`; buttons and lists | `OPENAI_API_KEY`, `WHATSAPP_*`, public URL | `poetry run python examples/04_connectors/02_whatsapp_assistant.py` |
 | 4 · Connectors | [`04_connectors/03_whatsapp_offline.py`](04_connectors/03_whatsapp_offline.py) | Test WhatsApp flows offline with `FakeGraphAPI` and `WebhookDriver` | Nothing (dev dependencies) | `poetry run python examples/04_connectors/03_whatsapp_offline.py` |
-| 4 · Connectors | [`04_connectors/04_omnichannel.py`](04_connectors/04_omnichannel.py) | One assistant on Telegram and WhatsApp at once | `OPENAI_API_KEY`, `TELEGRAM_TOKEN`, `WHATSAPP_*`, public URL | `poetry run python examples/04_connectors/04_omnichannel.py` |
+| 4 · Connectors | [`04_connectors/04_omnichannel.py`](04_connectors/04_omnichannel.py) | One assistant on Telegram and WhatsApp at once; WhatsApp-only Markdown formatting | `OPENAI_API_KEY`, `TELEGRAM_TOKEN`, `WHATSAPP_*`, public URL | `poetry run python examples/04_connectors/04_omnichannel.py` |
+| 4 · Connectors | [`04_connectors/05_whatsapp_formatting_offline.py`](04_connectors/05_whatsapp_formatting_offline.py) | `format_whatsapp_markdown`, `split_whatsapp_text` for replies over 4096 characters, a custom `BaseMessageEnhancer` in a `MessageEnhancerPipeline`, typing indicator refresh | Nothing (dev dependencies) | `poetry run python examples/04_connectors/05_whatsapp_formatting_offline.py` |
 | 5 · Middlewares and stores | [`05_middlewares_and_stores/01_session_middleware.py`](05_middlewares_and_stores/01_session_middleware.py) | Middlewares; sessions, lifecycle events, operator-only commands | `OPENAI_API_KEY`, `TELEGRAM_TOKEN`, public URL, Redis, `SESSION_MASTER_KEY` | `poetry run python examples/05_middlewares_and_stores/01_session_middleware.py` |
 | 5 · Middlewares and stores | [`05_middlewares_and_stores/02_moderation_guardrails.py`](05_middlewares_and_stores/02_moderation_guardrails.py) | Moderation, a custom middleware, and a blocklist for repeat offenders | `OPENAI_API_KEY` | `poetry run python examples/05_middlewares_and_stores/02_moderation_guardrails.py` |
 | 5 · Middlewares and stores | [`05_middlewares_and_stores/03_invitation_guard.py`](05_middlewares_and_stores/03_invitation_guard.py) | Invite-only access with codes, QR links and protected HTTP endpoints | `OPENAI_API_KEY`, `TELEGRAM_*`, public URL, Redis, `GUARD_*`, `GATEWAY_API_KEY` | `poetry run python examples/05_middlewares_and_stores/03_invitation_guard.py` |
@@ -70,6 +71,8 @@ port 5004, and either:
 | 6 · RAG and routing | [`06_rag_and_routing/02_mongo_atlas_rag/`](06_rag_and_routing/02_mongo_atlas_rag/assistant.py) | Shared, persistent vectors with MongoDB Atlas Vector Search | `OPENAI_API_KEY`, `MONGO_URI` | `poetry run python examples/06_rag_and_routing/02_mongo_atlas_rag/assistant.py` |
 | 6 · RAG and routing | [`06_rag_and_routing/03_logic_router/`](06_rag_and_routing/03_logic_router/assistant.py) | Split work between agents with `RouterAssistant` and a Python rule (`LogicRoutingStrategy`) | `OPENAI_API_KEY` | `poetry run python examples/06_rag_and_routing/03_logic_router/assistant.py` |
 | 6 · RAG and routing | [`06_rag_and_routing/04_agentic_router.py`](06_rag_and_routing/04_agentic_router.py) | Let an LLM pick the agent with `LLMIntentRoutingStrategy` | `OPENAI_API_KEY` | `poetry run python examples/06_rag_and_routing/04_agentic_router.py` |
+| 6 · RAG and routing | [`06_rag_and_routing/05_sticky_handoff.py`](06_rag_and_routing/05_sticky_handoff.py) | Keep the active agent with `StickyAgentStrategy`; agents transfer with `add_handoff_tool()`; observe the `route` event | `OPENAI_API_KEY` | `poetry run python examples/06_rag_and_routing/05_sticky_handoff.py` |
+| 6 · RAG and routing | [`06_rag_and_routing/06_cascade_router.py`](06_rag_and_routing/06_cascade_router.py) | `CascadeRoutingStrategy`: hard rules, then a decision model (`SystemOneDecisionAdapter.typesafe()` / `.perplexity()`) or LLM intent, then `FallbackRoutingStrategy` | `OPENAI_API_KEY`; optional `TYPESAFE_API_KEY` or `PERPLEXITY_API_KEY` with `httpx` | `poetry run python examples/06_rag_and_routing/06_cascade_router.py` |
 | 7 · LLM providers | [`07_llm_providers/01_openrouter.py`](07_llm_providers/01_openrouter.py) | Run on other models (Llama, Mistral, Claude...) through OpenRouter | `OPENROUTER_API_KEY` | `poetry run python examples/07_llm_providers/01_openrouter.py` |
 | 7 · LLM providers | [`07_llm_providers/02_ollama/`](07_llm_providers/02_ollama/assistant.py) | Fully local chat and embeddings with Ollama | Ollama, `pip install langchain-ollama` | `poetry run python examples/07_llm_providers/02_ollama/assistant.py` |
 
@@ -81,12 +84,14 @@ port 5004, and either:
 The examples follow the same rules, so you can copy one as the start of your project:
 
 - Cel.ai classes are imported from its public packages. Core classes come from `cel`,
-  e.g. `from cel import MacawAssistant, MessageGateway, PromptTemplate, StreamMode`.
+  e.g. `from cel import MacawAssistant, MessageGateway, PromptTemplate, StreamMode`,
+  including `RouterAssistant` and its routing strategies.
   The rest come from `cel.connectors`, `cel.stores`, `cel.middlewares`, `cel.rag`,
   `cel.voice` and `cel.message_enhancers`. WhatsApp helpers such as
-  `InMemoryDeduplicator` come from `cel.connectors.whatsapp`, and session locks from
-  `cel.gateway`. A deep module path is used only for names no public package exports:
-  `ChatOpenAIOpenRouter` and the `cel.testing` test doubles.
+  `InMemoryDeduplicator` come from `cel.connectors.whatsapp`, session locks from
+  `cel.gateway`, routing extras such as `SystemOneDecisionAdapter` from
+  `cel.assistants.router`, and the offline test doubles from `cel.testing`. A deep
+  module path is used only for `ChatOpenAIOpenRouter`, which no public package exports.
 - Secrets come only from environment variables. Required ones use `os.environ[...]`,
   so a missing variable fails at startup with its name.
 - Handlers are `async`, and receive their arguments by name (`ctx`, `lead`,
