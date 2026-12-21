@@ -167,6 +167,10 @@ with FakeGraphAPI() as graph:
 - Get the `WHATSAPP_TOKEN` and `WHATSAPP_PHONE_NUMBER_ID` from the WhatsApp Business API settings.
 - The verification token is used to verify the webhook endpoint with WhatsApp. Make sure it matches the token you set in the WhatsApp Cloud API settings.
 
+## See also
+
+- [WhatsApp Cloud API capability assessment](../assessments/whatsapp-cloud-api-assessment.md) (Spanish): what the connector supports today compared with the Meta Cloud API, known gaps, and a prioritized roadmap.
+
 
 
 This documentation provides an overview of the `WhatsappConnector` and how to initialize and use it within the Cel.ai framework. For more detailed information, refer to the Cel.ai official documentation.
