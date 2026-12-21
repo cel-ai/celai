@@ -15,19 +15,24 @@ __all__ = [
     "BaseAssistant",
     "BaseConnector",
     "BaseMiddleware",
+    "CascadeRoutingStrategy",
     "ChatOpenRouter",
     "ContactAttachment",
     "ConversationLead",
     "ConversationPeer",
+    "DecisionModelRoutingStrategy",
     "EventResponse",
     "Events",
+    "FallbackRoutingStrategy",
     "FileAttachment",
     "FunctionContext",
     "FunctionDefinition",
     "FunctionResponse",
     "HttpCallbackProvider",
+    "LLMIntentRoutingStrategy",
     "LocationAttachment",
     "LogicRouter",
+    "LogicRoutingStrategy",
     "MacawAssistant",
     "MacawSettings",
     "Message",
@@ -35,6 +40,7 @@ __all__ = [
     "MessageAttachmentType",
     "MessageGateway",
     "MessageGatewayContext",
+    "NoRouteError",
     "OutgoingButtonsMessage",
     "OutgoingLinkMessage",
     "OutgoingMessage",
@@ -45,6 +51,11 @@ __all__ = [
     "PromptTemplate",
     "RequestContext",
     "RequestMode",
+    "RouteDecision",
+    "RouterAssistant",
+    "RoutingContext",
+    "RoutingStrategy",
+    "StickyAgentStrategy",
     "StreamMode",
     "get_registered_lead_class",
     "outgoing_message_from_dict",
@@ -61,7 +72,14 @@ __getattr__, __dir__ = lazy_exports(__name__, {
     "cel.assistants.macaw.macaw_settings": ("MacawSettings",),
     "cel.assistants.request_context": ("RequestContext",),
     "cel.assistants.router.agentic_router": ("AgenticRouter",),
+    "cel.assistants.router.cascade_strategy": ("CascadeRoutingStrategy", "FallbackRoutingStrategy"),
+    "cel.assistants.router.decision_model_strategy": ("DecisionModelRoutingStrategy",),
+    "cel.assistants.router.llm_intent_strategy": ("LLMIntentRoutingStrategy",),
     "cel.assistants.router.logic_router": ("LogicRouter",),
+    "cel.assistants.router.logic_strategy": ("LogicRoutingStrategy",),
+    "cel.assistants.router.router_assistant": ("RouterAssistant",),
+    "cel.assistants.router.routing": ("NoRouteError", "RouteDecision", "RoutingContext", "RoutingStrategy"),
+    "cel.assistants.router.sticky_strategy": ("StickyAgentStrategy",),
     "cel.assistants.state_manager": ("AsyncStateManager",),
     "cel.gateway.http_callbacks": ("HttpCallbackProvider",),
     "cel.gateway.message_gateway": ("MessageGateway", "StreamMode"),
@@ -105,7 +123,18 @@ if TYPE_CHECKING:
     from cel.assistants.macaw.macaw_settings import MacawSettings as MacawSettings
     from cel.assistants.request_context import RequestContext as RequestContext
     from cel.assistants.router.agentic_router import AgenticRouter as AgenticRouter
+    from cel.assistants.router.cascade_strategy import CascadeRoutingStrategy as CascadeRoutingStrategy
+    from cel.assistants.router.cascade_strategy import FallbackRoutingStrategy as FallbackRoutingStrategy
+    from cel.assistants.router.decision_model_strategy import DecisionModelRoutingStrategy as DecisionModelRoutingStrategy
+    from cel.assistants.router.llm_intent_strategy import LLMIntentRoutingStrategy as LLMIntentRoutingStrategy
     from cel.assistants.router.logic_router import LogicRouter as LogicRouter
+    from cel.assistants.router.logic_strategy import LogicRoutingStrategy as LogicRoutingStrategy
+    from cel.assistants.router.router_assistant import RouterAssistant as RouterAssistant
+    from cel.assistants.router.routing import NoRouteError as NoRouteError
+    from cel.assistants.router.routing import RouteDecision as RouteDecision
+    from cel.assistants.router.routing import RoutingContext as RoutingContext
+    from cel.assistants.router.routing import RoutingStrategy as RoutingStrategy
+    from cel.assistants.router.sticky_strategy import StickyAgentStrategy as StickyAgentStrategy
     from cel.assistants.state_manager import AsyncStateManager as AsyncStateManager
     from cel.gateway.http_callbacks import HttpCallbackProvider as HttpCallbackProvider
     from cel.gateway.message_gateway import MessageGateway as MessageGateway

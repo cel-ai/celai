@@ -1,6 +1,6 @@
 # ADR-0001: Message Routing Architecture
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-21
 - **Authors:** Cel.ai Maintainers
 

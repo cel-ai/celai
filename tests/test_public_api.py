@@ -18,6 +18,7 @@ REPO_ROOT = CEL_DIR.parent
 
 FACADES = [
     "cel",
+    "cel.assistants.router",
     "cel.connectors",
     "cel.connectors.telegram",
     "cel.connectors.whatsapp",
@@ -73,6 +74,9 @@ LEGACY_IMPORTS = [
     ("cel.assistants.macaw.macaw_assistant", "MacawAssistant", "cel"),
     ("cel.assistants.macaw.macaw_settings", "MacawSettings", "cel"),
     ("cel.assistants.router.logic_router", "LogicRouter", "cel"),
+    ("cel.assistants.router.agentic_router", "AgenticRouter", "cel"),
+    ("cel.assistants.router.logic_router", "LogicRouter", "cel.assistants.router"),
+    ("cel.assistants.router.agentic_router", "AgenticRouter", "cel.assistants.router"),
     ("cel.assistants.request_context", "RequestContext", "cel"),
     ("cel.assistants.function_context", "FunctionContext", "cel"),
     ("cel.assistants.function_response", "FunctionResponse", "cel"),
@@ -195,6 +199,21 @@ def test_same_object_through_every_public_path():
     assert cel.connectors.TelegramConnector is cel.connectors.telegram.TelegramConnector
     assert cel.OutgoingTextMessage is cel.gateway.model.outgoing.OutgoingTextMessage
     assert cel.outgoing_message_from_dict is cel.gateway.model.outgoing.outgoing_message_from_dict
+
+
+def test_routing_names_are_the_same_object_in_cel_and_the_router_facade():
+    import cel.assistants.router as router
+
+    for name in set(cel.__all__) & set(router.__all__):
+        assert getattr(cel, name) is getattr(router, name)
+    assert {"RouterAssistant", "RouteDecision", "RoutingContext", "RoutingStrategy"} <= set(cel.__all__)
+
+
+def test_router_submodules_stay_importable_by_path():
+    import cel.assistants.router as router
+
+    assert router.logic_router is sys.modules["cel.assistants.router.logic_router"]
+    assert router.agentic_router.AgenticRouter is router.AgenticRouter
 
 
 def test_submodules_are_reachable_as_package_attributes():
@@ -326,6 +345,14 @@ def test_core_imports_do_not_load_optional_sdks():
     loaded = _modules_loaded_by("from cel import MessageGateway, ConversationLead, Message, StreamMode")
     optional_sdks = {"aiogram", "chromadb", "deepgram", "elevenlabs", "geopy", "livekit", "pymongo", "pywa"}
     assert _top_level(loaded) & optional_sdks == set()
+
+
+def test_routing_core_does_not_load_llm_sdks():
+    loaded = _modules_loaded_by(
+        "from cel.assistants.router import RouterAssistant, CascadeRoutingStrategy, LogicRoutingStrategy, "
+        "DecisionModelRoutingStrategy, StickyAgentStrategy, LLMIntentRoutingStrategy, SystemOneDecisionAdapter"
+    )
+    assert _top_level(loaded) & {"langchain_openai", "openai", "httpx"} == set()
 
 
 def test_middlewares_load_only_what_is_used():
