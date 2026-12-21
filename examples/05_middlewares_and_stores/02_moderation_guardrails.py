@@ -30,17 +30,22 @@ from dotenv import load_dotenv
 from loguru import logger as log
 from openai.types.moderation import Moderation
 
-from cel.assistants.base_assistant import BaseAssistant
-from cel.assistants.macaw.macaw_assistant import MacawAssistant
-from cel.connectors.cli.cli_connector import CliConnector
-from cel.gateway.message_gateway import MessageGateway, StreamMode
-from cel.gateway.model.base_connector import BaseConnector
-from cel.gateway.model.conversation_lead import ConversationLead
-from cel.gateway.model.message import Message
-from cel.middlewares.in_mem_blacklist import InMemBlackListMiddleware
-from cel.middlewares.moderation.moderation_events import ModMiddlewareEvents
-from cel.middlewares.moderation.openai_mod_endpoint import OpenAIEndpointModerationMiddleware
-from cel.prompt.prompt_template import PromptTemplate
+from cel import (
+    BaseAssistant,
+    BaseConnector,
+    ConversationLead,
+    MacawAssistant,
+    Message,
+    MessageGateway,
+    PromptTemplate,
+    StreamMode,
+)
+from cel.connectors import CliConnector
+from cel.middlewares import (
+    InMemBlackListMiddleware,
+    ModMiddlewareEvents,
+    OpenAIEndpointModerationMiddleware,
+)
 
 load_dotenv()
 

@@ -29,13 +29,9 @@ from pathlib import Path
 from dotenv import load_dotenv
 from loguru import logger as log
 
-from cel.assistants.macaw.macaw_assistant import MacawAssistant
-from cel.connectors.cli.cli_connector import CliConnector
-from cel.gateway.message_gateway import MessageGateway, StreamMode
-from cel.prompt.prompt_template import PromptTemplate
-from cel.rag.providers.markdown_rag import MarkdownRAG
-from cel.rag.stores.mongo.mongo_store import AtlasStore
-from cel.rag.text2vec.cached_openai import CachedOpenAIEmbedding
+from cel import MacawAssistant, MessageGateway, PromptTemplate, StreamMode
+from cel.connectors import CliConnector
+from cel.rag import AtlasStore, CachedOpenAIEmbedding, MarkdownRAG
 
 load_dotenv()
 

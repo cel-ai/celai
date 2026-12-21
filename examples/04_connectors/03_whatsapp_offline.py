@@ -28,12 +28,9 @@ import sys
 
 from loguru import logger as log
 
-from cel.assistants.macaw.macaw_assistant import MacawAssistant
-from cel.assistants.request_context import RequestContext
-from cel.connectors.whatsapp.deduplication import InMemoryDeduplicator
-from cel.connectors.whatsapp.whatsapp_connector import WhatsappConnector
-from cel.gateway.message_gateway import MessageGateway, StreamMode
-from cel.prompt.prompt_template import PromptTemplate
+from cel import MacawAssistant, MessageGateway, PromptTemplate, RequestContext, StreamMode
+from cel.connectors import WhatsappConnector
+from cel.connectors.whatsapp import InMemoryDeduplicator
 from cel.testing.driver import SignatureMode, WebhookDriver
 from cel.testing.envelope import DEFAULT_PHONE_NUMBER_ID
 from cel.testing.fake_graph_api import FakeGraphAPI

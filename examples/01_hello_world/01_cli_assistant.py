@@ -24,10 +24,8 @@ import sys
 from dotenv import load_dotenv
 from loguru import logger as log
 
-from cel.assistants.macaw.macaw_assistant import MacawAssistant
-from cel.connectors.cli.cli_connector import CliConnector
-from cel.gateway.message_gateway import MessageGateway, StreamMode
-from cel.prompt.prompt_template import PromptTemplate
+from cel import MacawAssistant, MessageGateway, PromptTemplate, StreamMode
+from cel.connectors import CliConnector
 
 # Loads OPENAI_API_KEY from a .env file in this folder or any parent folder.
 load_dotenv()

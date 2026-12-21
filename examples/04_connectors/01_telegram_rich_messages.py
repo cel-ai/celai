@@ -28,12 +28,9 @@ import os
 
 from dotenv import load_dotenv
 
-from cel.assistants.macaw.macaw_assistant import MacawAssistant
-from cel.assistants.request_context import RequestContext
-from cel.connectors.telegram.telegram_connector import TelegramConnector
-from cel.gateway.message_gateway import MessageGateway, StreamMode
-from cel.message_enhancers.smart_message_enhancer_openai import SmartMessageEnhancerOpenAI
-from cel.prompt.prompt_template import PromptTemplate
+from cel import MacawAssistant, MessageGateway, PromptTemplate, RequestContext, StreamMode
+from cel.connectors import TelegramConnector
+from cel.message_enhancers import SmartMessageEnhancerOpenAI
 
 load_dotenv()
 

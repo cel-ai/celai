@@ -30,12 +30,9 @@ import sys
 from dotenv import load_dotenv
 from loguru import logger as log
 
-from cel.assistants.base_assistant import BaseAssistant
-from cel.assistants.router.logic_router import LogicRouter
-from cel.connectors.cli.cli_connector import CliConnector
-from cel.gateway.message_gateway import MessageGateway, StreamMode
-from cel.stores.history.history_inmemory_provider import InMemoryHistoryProvider
-from cel.stores.state.state_inmemory_provider import InMemoryStateProvider
+from cel import BaseAssistant, LogicRouter, MessageGateway, StreamMode
+from cel.connectors import CliConnector
+from cel.stores import InMemoryHistoryProvider, InMemoryStateProvider
 
 from balance_agent import build_balance_agent
 from onboarding_agent import build_onboarding_agent

@@ -27,12 +27,9 @@ import sys
 from dotenv import load_dotenv
 from loguru import logger as log
 
+from cel import MacawAssistant, MacawSettings, MessageGateway, PromptTemplate, StreamMode
 from cel.assistants.macaw.custom_chat_models.chat_open_router import ChatOpenAIOpenRouter
-from cel.assistants.macaw.macaw_assistant import MacawAssistant
-from cel.assistants.macaw.macaw_settings import MacawSettings
-from cel.connectors.cli.cli_connector import CliConnector
-from cel.gateway.message_gateway import MessageGateway, StreamMode
-from cel.prompt.prompt_template import PromptTemplate
+from cel.connectors import CliConnector
 
 load_dotenv()
 

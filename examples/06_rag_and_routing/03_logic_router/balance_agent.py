@@ -1,10 +1,7 @@
 import json
 
-from cel.assistants.function_context import FunctionContext
-from cel.assistants.macaw.macaw_assistant import MacawAssistant
-from cel.prompt.prompt_template import PromptTemplate
-from cel.stores.history.base_history_provider import BaseHistoryProvider
-from cel.stores.state.base_state_provider import BaseChatStateProvider
+from cel import FunctionContext, MacawAssistant, PromptTemplate
+from cel.stores import BaseChatStateProvider, BaseHistoryProvider
 
 
 def build_balance_agent(history_store: BaseHistoryProvider, state_store: BaseChatStateProvider) -> MacawAssistant:

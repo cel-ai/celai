@@ -32,14 +32,10 @@ import os
 from dotenv import load_dotenv
 from redis import asyncio as aioredis
 
-from cel.assistants.macaw.macaw_assistant import MacawAssistant
-from cel.connectors.telegram.telegram_connector import TelegramConnector
-from cel.gateway.message_gateway import MessageGateway, StreamMode
-from cel.gateway.session_lock import RedisSessionLockProvider
-from cel.prompt.prompt_template import PromptTemplate
-from cel.stores.common.list_redis_store_async import ListRedisStoreAsync
-from cel.stores.history.history_redis_provider_async import RedisHistoryProviderAsync
-from cel.stores.state.state_redis_provider import RedisChatStateProvider
+from cel import MacawAssistant, MessageGateway, PromptTemplate, StreamMode
+from cel.connectors import TelegramConnector
+from cel.gateway import RedisSessionLockProvider
+from cel.stores import ListRedisStoreAsync, RedisChatStateProvider, RedisHistoryProviderAsync
 
 load_dotenv()
 

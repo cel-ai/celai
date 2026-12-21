@@ -1,4 +1,4 @@
-from cel.assistants.state_manager import AsyncStateManager
+from cel import AsyncStateManager
 
 
 class TaskManager:
